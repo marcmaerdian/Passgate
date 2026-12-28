@@ -7,7 +7,7 @@
 //
     
 
-/// Platzhalter bis Schritt 7, ein Programm braucht einen Einstiegspunkt.
+/// Placeholder until step 7, an executable needs an entry point.
 @main
 struct PassgateCLI {
     static func main() {

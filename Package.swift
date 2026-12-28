@@ -2,8 +2,8 @@
 
 import PackageDescription
 
-/// Gilt für alle Ziele. Der Swift-6-Sprachmodus (strikte Nebenläufigkeit) kommt schon über die
-/// Tools-Version oben.
+/// Applies to every target. The Swift 6 language mode (strict concurrency) already comes with
+/// the tools version above.
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ApproachableConcurrency"),
 ]
@@ -18,18 +18,18 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
     ],
     targets: [
-        // Logik ohne Oberfläche: Exit-Codes, Prompt, Wiederholung, Prozessbaum.
+        // Logic without UI: exit codes, prompt, retries, process tree.
         .target(
             name: "PassgateCore",
             swiftSettings: swiftSettings
         ),
-        // Das Panel (AppKit).
+        // The panel (AppKit).
         .target(
             name: "PassgateUI",
             dependencies: ["PassgateCore"],
             swiftSettings: swiftSettings
         ),
-        // Das Programm `passgate` mit seinen Befehlen.
+        // The `passgate` executable and its subcommands.
         .executableTarget(
             name: "PassgateCLI",
             dependencies: [
