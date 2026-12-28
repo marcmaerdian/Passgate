@@ -1,16 +1,19 @@
 //
-//  
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
 //  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
 //
-    
 
-/// Placeholder until step 7, an executable needs an entry point.
+import ArgumentParser
+
+/// `passgate`, the root command. Shows help and version, the work happens in subcommands.
 @main
-struct PassgateCLI {
-    static func main() {
-        print("passgate")
-    }
+struct PassgateCLI: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "passgate",
+        abstract: "Answer terminal password prompts with AutoFill from the Passwords app.",
+        version: "0.1.0",
+        subcommands: [AskpassCommand.self]
+    )
 }

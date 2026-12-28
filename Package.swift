@@ -13,6 +13,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "passgate", targets: ["PassgateCLI"]),
+        // What SUDO_ASKPASS points to: sudo cannot pass arguments, so it needs its own program.
+        .executable(name: "passgate-askpass", targets: ["PassgateAskpassCLI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -29,14 +31,26 @@ let package = Package(
             dependencies: ["PassgateCore"],
             swiftSettings: swiftSettings
         ),
+        // The askpass flow, shared by both executables (an executable cannot depend on another).
+        .target(
+            name: "PassgateAskpass",
+            dependencies: ["PassgateCore", "PassgateUI"],
+            swiftSettings: swiftSettings
+        ),
         // The `passgate` executable and its subcommands.
         .executableTarget(
             name: "PassgateCLI",
             dependencies: [
                 "PassgateCore",
-                "PassgateUI",
+                "PassgateAskpass",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
+            swiftSettings: swiftSettings
+        ),
+        // `passgate-askpass`: only runs the flow, without Argument Parser.
+        .executableTarget(
+            name: "PassgateAskpassCLI",
+            dependencies: ["PassgateAskpass"],
             swiftSettings: swiftSettings
         ),
         .testTarget(

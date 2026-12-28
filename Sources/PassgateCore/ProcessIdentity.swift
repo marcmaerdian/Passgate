@@ -26,6 +26,11 @@ public struct ProcessIdentity: Hashable, Sendable {
         of(pid: getppid())
     }
 
+    /// Path of the program that started us, for checking by hand that it really is sudo.
+    public static func parentExecutablePath() -> String? {
+        ProcessTable.executablePath(of: getppid())
+    }
+
     /// Looks the process up with `sysctl` (`KERN_PROC_PID`). Works for processes of other
     /// users too, including sudo running as root. `nil` if there is no such process.
     public static func of(pid: pid_t) -> ProcessIdentity? {

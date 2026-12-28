@@ -1,3 +1,7 @@
+<p align="center">
+  <img src=".github/logo.png" alt="Passgate logo" width="128" height="128">
+</p>
+
 # Passgate
 
 Passgate replaces the password prompt of `sudo` in the macOS terminal with a small native panel
