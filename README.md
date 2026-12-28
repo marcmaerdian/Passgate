@@ -1,6 +1,4 @@
-<p align="center">
-  <img src=".github/logo.png" alt="Passgate logo" width="128" height="128">
-</p>
+![Passgate logo](Assets/logo.png)
 
 # Passgate
 
