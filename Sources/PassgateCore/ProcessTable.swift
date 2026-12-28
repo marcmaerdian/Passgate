@@ -6,12 +6,39 @@
 //
 
 import Darwin
+import Foundation
 
 /// Thin wrappers around the Darwin calls that read the process table.
 ///
 /// Every function returns `nil` instead of failing: the information is only used for
 /// display, and some of it is not available across users (sudo runs as root).
 enum ProcessTable {
+    /// The command line of `pid` as `/bin/ps` shows it, arguments joined by spaces.
+    ///
+    /// `/bin/ps` is setuid root, so it can read what `arguments(of:)` cannot: the arguments of
+    /// root and setuid processes such as sudo. Absolute path, so no `ps` from `PATH` is used.
+    static func commandLineViaPS(of pid: pid_t) -> String? {
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/ps")
+        // -ww: no width limit. args=: only the command line, without a header.
+        process.arguments = ["-ww", "-o", "args=", "-p", String(pid)]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// Kernel info for one process (`sysctl` with `KERN_PROC_PID`), `nil` if there is none.
     static func info(of pid: pid_t) -> kinfo_proc? {
         var info = kinfo_proc()

@@ -58,5 +58,11 @@ let package = Package(
             dependencies: ["PassgateCore"],
             swiftSettings: swiftSettings
         ),
+        // Opens real windows, so it only runs with PASSGATE_UI_TESTS=1 (see the tests).
+        .testTarget(
+            name: "PassgateUITests",
+            dependencies: ["PassgateUI", "PassgateCore"],
+            swiftSettings: swiftSettings
+        ),
     ]
 )

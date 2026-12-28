@@ -12,8 +12,8 @@ import Darwin
 /// Purely informational. Both parts are optional and the panel must work without them.
 public struct RequestOrigin: Equatable, Sendable {
     public let terminal: KnownTerminal?
-    /// The command sudo is about to run, cleaned. Often `nil`: sudo runs as root, and its
-    /// command line is usually not readable for a normal user.
+    /// sudo's full command line as typed, for example `sudo -A -k whoami`, cleaned like the
+    /// prompt. `nil` if it cannot be read.
     public let command: String?
 
     /// Safety limit for walking up the process tree.
@@ -28,8 +28,16 @@ public struct RequestOrigin: Equatable, Sendable {
     /// Typical chain in Terminal: passgate → sudo → zsh → login → Terminal.
     /// - Parameter sudoPID: Usually `getppid()` of `passgate askpass`.
     public static func detect(sudoPID: pid_t) -> RequestOrigin {
-        let command = ProcessTable.arguments(of: sudoPID).flatMap(SudoCommand.command(from:))
-        return RequestOrigin(terminal: findTerminal(above: sudoPID), command: command)
+        RequestOrigin(terminal: findTerminal(above: sudoPID), command: commandLine(of: sudoPID))
+    }
+
+    /// sudo runs setuid root, so the kernel does not hand its arguments to us. The direct way
+    /// is tried first anyway; the fallback asks `/bin/ps`, which is setuid root itself.
+    private static func commandLine(of pid: pid_t) -> String? {
+        let raw = ProcessTable.arguments(of: pid)?.joined(separator: " ")
+            ?? ProcessTable.commandLineViaPS(of: pid)
+        // Comes from outside just like the prompt, so it is cleaned the same way.
+        return raw.flatMap(PromptSanitizer.sanitize)
     }
 
     private static func findTerminal(above pid: pid_t) -> KnownTerminal? {

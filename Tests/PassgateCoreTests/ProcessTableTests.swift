@@ -32,6 +32,24 @@ struct ProcessTableTests {
     }
 
     @Test
+    func psReadsOwnCommandLine() throws {
+        let line = try #require(ProcessTable.commandLineViaPS(of: getpid()))
+        #expect(line.hasPrefix(CommandLine.arguments[0]))
+    }
+
+    @Test
+    func psReadsRootProcessWhereTheKernelRefuses() {
+        // launchd runs as root: the direct way gives nothing, setuid ps gets it.
+        #expect(ProcessTable.arguments(of: 1) == nil)
+        #expect(ProcessTable.commandLineViaPS(of: 1) == "/sbin/launchd")
+    }
+
+    @Test
+    func psGivesNilForUnknownPid() {
+        #expect(ProcessTable.commandLineViaPS(of: 99_999_999) == nil)
+    }
+
+    @Test
     func unknownPidGivesNil() {
         #expect(ProcessTable.parentPID(of: 99_999_999) == nil)
         #expect(ProcessTable.executablePath(of: 99_999_999) == nil)
