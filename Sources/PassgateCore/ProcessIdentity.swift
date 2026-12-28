@@ -29,13 +29,7 @@ public struct ProcessIdentity: Hashable, Sendable {
     /// Looks the process up with `sysctl` (`KERN_PROC_PID`). Works for processes of other
     /// users too, including sudo running as root. `nil` if there is no such process.
     public static func of(pid: pid_t) -> ProcessIdentity? {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-
-        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0 else { return nil }
-        // For an unknown PID sysctl still succeeds, but returns no data.
-        guard size > 0, info.kp_proc.p_pid == pid else { return nil }
+        guard let info = ProcessTable.info(of: pid) else { return nil }
 
         // In C this is the macro `p_starttime`; Swift only sees the union member behind it.
         let start = info.kp_proc.p_un.__p_starttime
