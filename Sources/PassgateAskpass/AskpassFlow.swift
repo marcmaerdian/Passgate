@@ -19,12 +19,28 @@ public enum AskpassFlow {
     public static func run(prompt: String?) -> PassgateExit {
         let sudoPID = getppid()
         let request = makeRequest(prompt: prompt)
-        let origin = RequestOrigin.detect(sudoPID: sudoPID)
 
-        // Steps 8 to 10 replace this: graphical session or terminal, then hand over the password.
-        report(request, origin, sudoPID: sudoPID)
-        StandardError.write("panel not built yet, cancelling")
-        return .cancelled
+        // Decided before anything touches AppKit, see `SessionProbe`.
+        switch PromptChannel.choose(for: SessionProbe.currentSituation()) {
+        case .panel:
+            // Step 9 replaces this with the panel.
+            let origin = RequestOrigin.detect(sudoPID: sudoPID)
+            report(request, origin, sudoPID: sudoPID)
+            StandardError.write("panel not built yet, cancelling")
+            return .cancelled
+
+        case .terminal:
+            guard let password = TerminalPasswordReader.read(for: request) else { return .noSession }
+            return hand(over: password)
+
+        case .unavailable:
+            return .noSession
+        }
+    }
+
+    /// Writes the password for sudo and turns the outcome into an exit code.
+    private static func hand(over password: String) -> PassgateExit {
+        PasswordOutput.write(password) ? .success : .internalError
     }
 
     /// Builds the request: cleaned prompt, user, and which attempt of this sudo it is.
