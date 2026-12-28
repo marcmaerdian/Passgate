@@ -1,4 +1,4 @@
-![Passgate logo](Assets/logo.png)
+<img src="Assets/logo.png" alt="Passgate logo" width="96">
 
 # Passgate
 
