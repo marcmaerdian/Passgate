@@ -13,7 +13,7 @@ struct PassgateCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "passgate",
         abstract: "Answer terminal password prompts with AutoFill from the Passwords app.",
-        version: "0.1.0",
+        version: "0.1.1",
         subcommands: [AskpassCommand.self, AgentCommand.self, SetupCommand.self, RemoteCommand.self]
     )
 }

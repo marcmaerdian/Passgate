@@ -25,8 +25,10 @@ class Passgate < Formula
   end
 
   def install
-    system "swift", "build", "--disable-sandbox", "-c", "release",
-           "--product", "passgate", "--product", "passgate-askpass"
+    # One product per call: with several --product flags, swift build only builds the last one.
+    %w[passgate passgate-askpass].each do |product|
+      system "swift", "build", "--disable-sandbox", "-c", "release", "--product", product
+    end
     bin_path = Utils.safe_popen_read("swift", "build", "-c", "release", "--show-bin-path").chomp
     bin.install "#{bin_path}/passgate", "#{bin_path}/passgate-askpass"
 

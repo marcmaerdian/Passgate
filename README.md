@@ -245,8 +245,8 @@ another version is answered with exit code 5. See `Sources/PassgateWire`.
    helpers, because the test targets need macOS.
 2. Set the version in `Sources/PassgateCLI/PassgateCLI.swift`, commit, then tag and push:
    ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
 3. `.github/workflows/release.yml` then
    - checks that the tag matches the version in the code,

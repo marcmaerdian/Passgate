@@ -1,7 +1,7 @@
 # Builds the static Linux helpers for a version tag, publishes them as a GitHub release and,
 # if the secret TAP_TOKEN exists, updates the formula in marcmaerdian/homebrew-tap.
 #
-# Trigger: git tag v0.1.0 && git push origin v0.1.0
+# Trigger: git tag v0.1.1 && git push origin v0.1.1
 # The tag must match the version in Sources/PassgateCLI/PassgateCLI.swift.
 name: Release
 
@@ -26,7 +26,7 @@ jobs:
     # The official toolchain image; its version must match the Static Linux SDK exactly.
     container: swift:6.4.4-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check that the tag matches the version in the code
         run: |
@@ -44,7 +44,7 @@ jobs:
       - name: Build passgate-remote for x86_64 and aarch64
         run: Scripts/build-remote.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: helpers
           path: dist/
@@ -57,7 +57,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: helpers
           path: dist
@@ -93,10 +93,10 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.gate.outputs.run == 'true'
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.gate.outputs.run == 'true'
         with:
           name: helpers
