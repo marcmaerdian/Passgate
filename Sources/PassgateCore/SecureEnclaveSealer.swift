@@ -23,7 +23,13 @@ import Security
 public struct SecureEnclaveSealer: SecretSealer {
     public init() {}
 
-    public static var isAvailable: Bool { SecureEnclave.isAvailable }
+    /// A Secure Enclave and Touch ID with at least one finger: without both, a key bound to
+    /// `biometryCurrentSet` cannot be created (virtual Macs, Macs without Touch ID).
+    public static var isAvailable: Bool {
+        guard SecureEnclave.isAvailable else { return false }
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    }
 
     static func accessControl() throws -> SecAccessControl {
         var error: Unmanaged<CFError>?
