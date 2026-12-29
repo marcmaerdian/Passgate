@@ -41,7 +41,7 @@ struct HomebrewFormulaTests {
     @Test
     func caveatCommandsAreInTheReadme() throws {
         let commands = try formulaCaveats().filter { $0.hasPrefix("  ") }.map { $0.trimmingCharacters(in: .whitespaces) }
-        #expect(commands.count == 5)
+        #expect(commands.count == 3)
         let readme = try readmeLines()
         for command in commands {
             #expect(readme.contains(command), "missing in README.md: \(command)")

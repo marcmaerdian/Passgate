@@ -61,10 +61,8 @@ class Passgate < Formula
         export SUDO_ASKPASS="#{HOMEBREW_PREFIX}/bin/passgate-askpass"
         alias sudo='sudo -A'
 
-      sudo on servers over ssh:
-        passgate setup --host my-server
-        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/de.marcmaerdian.passgate.agent.plist
-        passgate remote install my-server
+      sudo on a server over ssh:
+        passgate add my-server
 
       Details, and how to remove Passgate: https://github.com/marcmaerdian/Passgate#readme
     EOS

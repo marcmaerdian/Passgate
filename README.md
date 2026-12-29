@@ -40,18 +40,11 @@ alias sudo='sudo -A'
 
 ### sudo on servers
 
-Once on the Mac, for the servers you name (repeat `--host` for more; `--dry-run` shows every
-change first):
+One command per server. It connects first, shows what it will change on your Mac and on the
+server, and asks once (`--dry-run` only shows it):
 
 ```bash
-passgate setup --host my-server
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/de.marcmaerdian.passgate.agent.plist
-```
-
-Once per server:
-
-```bash
-passgate remote install my-server
+passgate add my-server
 ```
 
 Then open a new ssh session to the server and try `sudo -k whoami`.
@@ -67,12 +60,12 @@ sudo systemctl reload ssh || sudo systemctl reload sshd
 ## Remove
 
 ```bash
-passgate remote uninstall my-server            # once per server
-passgate setup --remove
-launchctl bootout gui/$(id -u)/de.marcmaerdian.passgate.agent
+passgate remove my-server                      # once per server
 ```
 
-Remove the two lines from `~/.zshrc`, then `brew uninstall passgate`.
+After the last server the LaunchAgent is removed as well. Then remove the two lines from
+`~/.zshrc` and run `brew uninstall passgate`. Forgot a server? The hosts are listed on the
+`Host` line of the `# >>> passgate >>>` block in `~/.ssh/config`.
 
 How it works, building from source, exit codes, limits and releasing: [DEVELOPMENT.md](DEVELOPMENT.md).
 

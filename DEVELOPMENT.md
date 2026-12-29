@@ -41,6 +41,24 @@ sudo -A whoami
   and the static Linux helpers (into `$(brew --prefix)/share/passgate`), checked against the
   SHA-256 in the formula. brew changes none of your files and no server.
 
+### Lower-level commands
+
+`passgate add <host>` and `passgate remove <host>` combine these, which still work on their own:
+
+| Command | What it does |
+|---|---|
+| `passgate setup --host <pattern>…` | Socket folder, LaunchAgent file and the ssh config block, for all hosts at once |
+| `passgate setup --remove` | Removes the ssh config block and the LaunchAgent file |
+| `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/de.marcmaerdian.passgate.agent.plist` | Loads the agent (`add` does this when it is not loaded, and reloads it after a plist change) |
+| `launchctl bootout gui/$(id -u)/de.marcmaerdian.passgate.agent` | Unloads it (`remove` does this after the last host) |
+| `passgate remote install <host>` | Helper and shell block on one server |
+| `passgate remote uninstall <host>` | Removes both again |
+
+`add` and `remove` accept `--dry-run`, `--yes` (no question) and `--program`; `remove --mac-only`
+is for a server that is gone. In tests, `$PASSGATE_SSH` and `$PASSGATE_SCP` replace ssh and scp
+with stand-ins that act on a local folder, and with `$PASSGATE_HOME` set nothing is loaded into
+launchd.
+
 ### What `passgate setup` changes
 
 `setup` creates `~/.passgate` (mode 0700), writes the LaunchAgent (pointing at the `passgate`
@@ -50,7 +68,7 @@ link (dotfiles), the file it points to is edited and the link stays:
 
 ```
 # >>> passgate >>>
-# Added by `passgate setup`. Remove with `passgate setup --remove`.
+# Added by Passgate. Remove a host with `passgate remove <host>`.
 Host my-server
     RemoteForward /tmp/passgate-%r.sock /Users/you/.passgate/agent.sock
 # <<< passgate <<<
@@ -173,8 +191,8 @@ another version is answered with exit code 5. See `Sources/PassgateWire`.
 
 1. Set the version in `Sources/PassgateCLI/PassgateCLI.swift`, commit and push, then tag:
    ```bash
-   git tag v0.1.3
-   git push origin v0.1.3
+   git tag v0.1.4
+   git push origin v0.1.4
    ```
 2. `.github/workflows/release.yml` then
    - checks that the tag matches the version in the code,
