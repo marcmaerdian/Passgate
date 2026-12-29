@@ -85,7 +85,7 @@ public enum SetupFiles {
     /// `/tmp/passgate-<user>.sock`, where `passgate-remote` looks for it.
     public static func sshConfigBlock(hosts: [String], macSocketPath: String) -> String {
         """
-        # Added by `passgate setup`. Remove with `passgate setup --remove`.
+        # Added by Passgate. Remove a host with `passgate remove <host>`.
         Host \(hosts.joined(separator: " "))
             RemoteForward /tmp/passgate-%r.sock \(sshQuoted(macSocketPath))
         """
@@ -94,7 +94,7 @@ public enum SetupFiles {
     /// The body of the marked block in the server's `~/.bashrc` / `~/.zshrc`. Only active
     /// while the helper exists, so deleting the binary is enough to switch Passgate off.
     public static let remoteShellBlock = """
-        # Added by `passgate remote install`. Remove with `passgate remote uninstall <host>`.
+        # Added by Passgate. Remove with `passgate remove <host>` on your Mac.
         if [ -x "$HOME/\(remoteHelperPath)" ]; then
             export SUDO_ASKPASS="$HOME/\(remoteHelperPath)"
             alias sudo='sudo -A'

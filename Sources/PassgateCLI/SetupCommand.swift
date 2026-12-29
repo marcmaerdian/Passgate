@@ -37,6 +37,14 @@ struct SetupCommand: ParsableCommand {
     @Flag(help: "Remove the LaunchAgent and the ssh config block again.")
     var remove = false
 
+    /// For `passgate add` and `remove`, which print their own one-line steps. Warnings still show.
+    @Flag(help: .hidden)
+    var quiet = false
+
+    private func say(_ line: String) {
+        if !quiet { print(line) }
+    }
+
     func validate() throws {
         if !remove && hosts.isEmpty {
             throw ValidationError("Name at least one host: --host <pattern>. `Host *` is not used on purpose.")
@@ -54,7 +62,7 @@ struct SetupCommand: ParsableCommand {
         let plist = home.appending(path: "Library/LaunchAgents/\(SetupFiles.agentLabel).plist")
         let sshFolder = home.appending(path: ".ssh")
         let sshConfig = SetupFiles.followingLink(sshFolder.appending(path: "config"))
-        if dryRun { print("Dry run, nothing is changed.\n") }
+        if dryRun { say("Dry run, nothing is changed.\n") }
 
         if remove {
             try removeAll(plist: plist, sshConfig: sshConfig, runner: runner)
@@ -62,7 +70,7 @@ struct SetupCommand: ParsableCommand {
         }
 
         // 1. Private socket folder.
-        print("1. Socket folder \(socketFolder.path(percentEncoded: false)) (mode 0700)")
+        say("1. Socket folder \(socketFolder.path(percentEncoded: false)) (mode 0700)")
         if !dryRun {
             try FileManager.default.createDirectory(at: socketFolder, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketFolder.path(percentEncoded: false))
@@ -70,7 +78,7 @@ struct SetupCommand: ParsableCommand {
 
         // 2. LaunchAgent.
         let programPath = try resolvedProgram()
-        print("2. LaunchAgent")
+        say("2. LaunchAgent")
         let log = home.appending(path: "Library/Logs/passgate-agent.log").path(percentEncoded: false)
         try runner.write(
             SetupFiles.launchAgentPlist(program: programPath, socketPath: socketPath, logPath: log),
@@ -78,23 +86,23 @@ struct SetupCommand: ParsableCommand {
         )
 
         // 3. ssh config block.
-        print("3. ~/.ssh/config")
+        say("3. ~/.ssh/config")
         if sshConfig != sshFolder.appending(path: "config") {
-            print("  is a link, editing \(sshConfig.path(percentEncoded: false))")
+            say("  is a link, editing \(sshConfig.path(percentEncoded: false))")
         }
         try createSSHFolderIfMissing(sshFolder)
         let current = (try? String(contentsOf: sshConfig, encoding: .utf8)) ?? ""
         let body = SetupFiles.sshConfigBlock(hosts: hosts, macSocketPath: socketPath)
         let updated = MarkedBlock.insert(body, into: current)
         if updated == current {
-            print("  already up to date")
+            say("  already up to date")
         } else {
             try backup(sshConfig, runner: runner)
             try runner.write(updated, to: sshConfig, mode: 0o600, preview: MarkedBlock.insert(body, into: ""))
         }
         warnAboutForwarding(config: updated, socketPath: socketPath)
 
-        print("""
+        say("""
 
             Next steps (run them yourself):
               launchctl bootout gui/$(id -u)/\(SetupFiles.agentLabel) 2>/dev/null
@@ -109,11 +117,11 @@ struct SetupCommand: ParsableCommand {
     private func createSSHFolderIfMissing(_ folder: URL) throws {
         guard !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
         if dryRun {
-            print("  would create \(folder.path(percentEncoded: false)) (mode 0700)")
+            say("  would create \(folder.path(percentEncoded: false)) (mode 0700)")
             return
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        print("  created \(folder.path(percentEncoded: false)) (mode 0700)")
+        say("  created \(folder.path(percentEncoded: false)) (mode 0700)")
     }
 
     /// Asks `ssh -G` about every pattern, against the config as it is (or would be) written.
@@ -136,25 +144,25 @@ struct SetupCommand: ParsableCommand {
     }
 
     private func removeAll(plist: URL, sshConfig: URL, runner: CommandRunner) throws {
-        print("1. ~/.ssh/config")
+        say("1. ~/.ssh/config")
         if let current = try? String(contentsOf: sshConfig, encoding: .utf8), MarkedBlock.contains(current) {
             try backup(sshConfig, runner: runner)
             try runner.write(MarkedBlock.remove(from: current), to: sshConfig, mode: 0o600, preview: "(the passgate block removed, nothing else)")
         } else {
-            print("  no passgate block")
+            say("  no passgate block")
         }
 
-        print("2. LaunchAgent")
-        print("  first run: launchctl bootout gui/$(id -u)/\(SetupFiles.agentLabel)")
+        say("2. LaunchAgent")
+        say("  first run: launchctl bootout gui/$(id -u)/\(SetupFiles.agentLabel)")
         if FileManager.default.fileExists(atPath: plist.path(percentEncoded: false)) {
             if dryRun {
-                print("  would delete \(plist.path(percentEncoded: false))")
+                say("  would delete \(plist.path(percentEncoded: false))")
             } else {
                 try FileManager.default.removeItem(at: plist)
-                print("  deleted \(plist.path(percentEncoded: false))")
+                say("  deleted \(plist.path(percentEncoded: false))")
             }
         } else {
-            print("  not installed")
+            say("  not installed")
         }
     }
 
@@ -163,7 +171,7 @@ struct SetupCommand: ParsableCommand {
         guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         let copy = file.appendingPathExtension("passgate-backup")
         if dryRun {
-            print("  would back up to \(copy.path(percentEncoded: false))")
+            say("  would back up to \(copy.path(percentEncoded: false))")
             return
         }
         try? FileManager.default.removeItem(at: copy)
@@ -181,7 +189,7 @@ struct SetupCommand: ParsableCommand {
         }
         let path = url.path(percentEncoded: false)
         if path.contains("/.build/") {
-            print("  note: this binary is inside .build; copy it to ~/.local/bin and pass --program")
+            say("  note: this binary is inside .build; copy it to ~/.local/bin and pass --program")
         }
         return path
     }

@@ -27,13 +27,21 @@ struct RemoteOptions: ParsableArguments {
     @Flag(help: "Print every command, run nothing (not even ssh).")
     var dryRun = false
 
+    /// For `passgate add` and `remove`, which print their own one-line steps.
+    @Flag(help: .hidden)
+    var quiet = false
+
+    func say(_ line: String) {
+        if !quiet { print(line) }
+    }
+
     /// Every ssh and scp call clears forwardings: the RemoteForward from `passgate setup` would
     /// otherwise replace the socket of an open interactive session on the server.
     var sshOptions: [String] { ["-o", "ClearAllForwardings=yes", "-o", "BatchMode=no"] }
 
     @discardableResult
     func ssh(_ runner: CommandRunner, _ command: String, input: Data? = nil, dryRunOutput: String = "") throws -> String {
-        try runner.run("/usr/bin/ssh", sshOptions + [host, command], input: input, dryRunOutput: dryRunOutput)
+        try runner.run(CommandRunner.ssh, sshOptions + [host, command], input: input, dryRunOutput: dryRunOutput)
     }
 
     /// The content of a file on the server; see `RemoteOutput` for why it is fenced.
@@ -62,7 +70,7 @@ struct RemoteOptions: ParsableArguments {
                 ? MarkedBlock.insert(SetupFiles.remoteShellBlock, into: current)
                 : MarkedBlock.remove(from: current)
             if updated == current && !runner.dryRun {
-                print("  \(file): already up to date")
+                say("  \(file): already up to date")
                 continue
             }
             // `cat >` keeps the file's owner and mode; the copy is the way back.
@@ -71,7 +79,7 @@ struct RemoteOptions: ParsableArguments {
                 "cp -p \(file) \(file).passgate-backup 2>/dev/null; cat > \(file)",
                 input: Data(updated.utf8)
             )
-            print("  \(file): \(install ? "block added" : "block removed")")
+            say("  \(file): \(install ? "block added" : "block removed")")
         }
     }
 }
@@ -97,49 +105,49 @@ struct RemoteInstallCommand: ParsableCommand {
 
     func run() throws {
         let runner = CommandRunner(dryRun: options.dryRun)
-        if options.dryRun { print("Dry run, nothing is changed.\n") }
+        if options.dryRun { options.say("Dry run, nothing is changed.\n") }
 
         // 1. Architecture.
-        print("1. Architecture of \(options.host)")
+        options.say("1. Architecture of \(options.host)")
         let machine = try arch ?? options.ssh(runner, "uname -m", dryRunOutput: "x86_64")
         guard let architecture = HelperArchitecture(unameMachine: machine) else {
             throw CommandRunner.Failure(description: "no helper for architecture '\(machine.trimmingCharacters(in: .whitespacesAndNewlines))'")
         }
-        print("  \(architecture.rawValue)")
+        options.say("  \(architecture.rawValue)")
 
         // 2. Local binary and its checksum.
         let binary = helperFolder().appending(path: architecture.fileName)
-        print("2. Helper \(binary.path(percentEncoded: false))")
+        options.say("2. Helper \(binary.path(percentEncoded: false))")
         let localHash: String
         if let data = FileManager.default.contents(atPath: binary.path(percentEncoded: false)) {
             localHash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            print("  sha256 \(localHash)")
+            options.say("  sha256 \(localHash)")
         } else if options.dryRun {
             localHash = String(repeating: "0", count: 64)
-            print("  missing (build it with Scripts/build-remote.sh)")
+            options.say("  missing (build it with Scripts/build-remote.sh)")
         } else {
             throw CommandRunner.Failure(description: "\(binary.path(percentEncoded: false)) not found, run Scripts/build-remote.sh")
         }
 
         // 3. Copy next to the target, check, then move into place.
-        print("3. Copy and verify")
+        options.say("3. Copy and verify")
         let target = SetupFiles.remoteHelperPath
         let staging = target + ".new"
         try options.ssh(runner, "mkdir -p .local/bin")
-        try runner.run("/usr/bin/scp", ["-q"] + options.sshOptions + [binary.path(percentEncoded: false), "\(options.host):\(staging)"])
+        try runner.run(CommandRunner.scp, ["-q"] + options.sshOptions + [binary.path(percentEncoded: false), "\(options.host):\(staging)"])
         let remoteLine = try options.ssh(runner, "sha256sum \(staging)", dryRunOutput: localHash + "  " + staging)
         guard RemoteOutput.sha256(remoteLine, path: staging) == localHash else {
             _ = try? options.ssh(runner, "rm -f \(staging)")
             throw CommandRunner.Failure(description: "checksum on the server does not match, nothing installed")
         }
         try options.ssh(runner, "chmod 755 \(staging) && mv -f \(staging) \(target)")
-        print("  ~/\(target) installed and verified")
+        options.say("  ~/\(target) installed and verified")
 
         // 4. Shell block.
-        print("4. Shell setup")
+        options.say("4. Shell setup")
         try options.updateShellFiles(runner, install: true)
 
-        print("""
+        options.say("""
 
             Done. Open a new ssh session to \(options.host) and try: sudo -k -A true
 
@@ -168,14 +176,14 @@ struct RemoteUninstallCommand: ParsableCommand {
 
     func run() throws {
         let runner = CommandRunner(dryRun: options.dryRun)
-        if options.dryRun { print("Dry run, nothing is changed.\n") }
+        if options.dryRun { options.say("Dry run, nothing is changed.\n") }
 
-        print("1. Shell setup on \(options.host)")
+        options.say("1. Shell setup on \(options.host)")
         try options.updateShellFiles(runner, install: false)
 
-        print("2. Helper")
+        options.say("2. Helper")
         try options.ssh(runner, "rm -f \(SetupFiles.remoteHelperPath) \(SetupFiles.remoteHelperPath).new")
-        print("  removed ~/\(SetupFiles.remoteHelperPath)")
-        print("\nThe sshd option (if you set it) stays; remove /etc/ssh/sshd_config.d/passgate.conf as root if you want.")
+        options.say("  removed ~/\(SetupFiles.remoteHelperPath)")
+        options.say("\nThe sshd option (if you set it) stays; remove /etc/ssh/sshd_config.d/passgate.conf as root if you want.")
     }
 }

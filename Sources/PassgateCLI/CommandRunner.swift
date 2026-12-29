@@ -11,8 +11,14 @@ import Foundation
 struct CommandRunner {
     let dryRun: Bool
 
+    /// ssh and scp; `$PASSGATE_SSH` / `$PASSGATE_SCP` replace them in tests, with stand-ins
+    /// that act on a local folder instead of a server.
+    static var ssh: String { ProcessInfo.processInfo.environment["PASSGATE_SSH"] ?? "/usr/bin/ssh" }
+    static var scp: String { ProcessInfo.processInfo.environment["PASSGATE_SCP"] ?? "/usr/bin/scp" }
+
     struct Failure: Error, CustomStringConvertible {
         let description: String
+        var exitCode: Int32? = nil
     }
 
     /// Runs `executable` with `arguments`, `input` on stdin, and returns stdout.
@@ -41,7 +47,7 @@ struct CommandRunner {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw Failure(description: "\(line) failed with exit code \(process.terminationStatus)")
+            throw Failure(description: "\(line) failed with exit code \(process.terminationStatus)", exitCode: process.terminationStatus)
         }
         return String(decoding: data, as: UTF8.self)
     }

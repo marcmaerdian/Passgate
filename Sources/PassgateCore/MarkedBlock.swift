@@ -57,6 +57,13 @@ public enum MarkedBlock {
         return start...stop
     }
 
+    /// The lines between the markers, or nil without a block.
+    public static func body(of text: String) -> [String]? {
+        let fileLines = lines(of: text)
+        guard let range = blockRange(in: fileLines) else { return nil }
+        return Array(fileLines[(range.lowerBound + 1)..<range.upperBound])
+    }
+
     /// Lines without the trailing empty piece a final line break leaves.
     public static func lines(of text: String) -> [String] {
         var result = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
