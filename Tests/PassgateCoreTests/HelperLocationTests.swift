@@ -10,7 +10,7 @@ import Testing
 @testable import PassgateCore
 
 struct HelperLocationTests {
-    private let brewBinary = URL(filePath: "/opt/homebrew/Cellar/passgate/0.1.2/bin/passgate")
+    private let brewBinary = URL(filePath: "/opt/homebrew/Cellar/passgate/0.1.3/bin/passgate")
     private let checkout = URL(filePath: "/Users/jane/Passgate")
 
     private func folder(explicit: String? = nil, environment: String? = nil, existing: Set<String>) -> String {
@@ -25,8 +25,8 @@ struct HelperLocationTests {
 
     @Test
     func homebrewShareFolderNextToTheBinary() {
-        #expect(folder(existing: ["/opt/homebrew/Cellar/passgate/0.1.2/share/passgate"])
-            == "/opt/homebrew/Cellar/passgate/0.1.2/share/passgate")
+        #expect(folder(existing: ["/opt/homebrew/Cellar/passgate/0.1.3/share/passgate"])
+            == "/opt/homebrew/Cellar/passgate/0.1.3/share/passgate")
     }
 
     @Test
@@ -36,12 +36,12 @@ struct HelperLocationTests {
 
     @Test
     func explicitFolderWinsOverEverything() {
-        #expect(folder(explicit: "/x", environment: "/y", existing: ["/opt/homebrew/Cellar/passgate/0.1.2/share/passgate"]) == "/x")
+        #expect(folder(explicit: "/x", environment: "/y", existing: ["/opt/homebrew/Cellar/passgate/0.1.3/share/passgate"]) == "/x")
     }
 
     @Test
     func environmentWinsOverShareFolder() {
-        #expect(folder(environment: "/y", existing: ["/opt/homebrew/Cellar/passgate/0.1.2/share/passgate"]) == "/y")
+        #expect(folder(environment: "/y", existing: ["/opt/homebrew/Cellar/passgate/0.1.3/share/passgate"]) == "/y")
     }
 
     @Test

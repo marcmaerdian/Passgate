@@ -173,13 +173,13 @@ another version is answered with exit code 5. See `Sources/PassgateWire`.
 
 1. Set the version in `Sources/PassgateCLI/PassgateCLI.swift`, commit and push, then tag:
    ```bash
-   git tag v0.1.2
-   git push origin v0.1.2
+   git tag v0.1.3
+   git push origin v0.1.3
    ```
 2. `.github/workflows/release.yml` then
    - checks that the tag matches the version in the code,
    - runs `swift test` and builds `passgate` and `passgate-askpass` as universal binaries
-     (`Scripts/build-macos.sh` on the `xcode-27` runner, Xcode 27.3 with Swift 6.4),
+     (`Scripts/build-macos.sh` on the `macos-26` runner, Swift 6.4.4 installed with swiftly),
    - builds `passgate-remote` for x86_64 and aarch64 with the Swift Static Linux SDK
      (`Scripts/build-remote.sh` in the official `swift:6.4.4` image),
    - creates the GitHub release for the tag with `passgate-macos-universal.tar.gz`, both Linux
