@@ -117,4 +117,25 @@ struct PasswordPanelTests {
         #expect(PasswordPanel.title == "sudo needs your password")
         #expect(panel.panel.title == "Passgate")
     }
+
+    /// The agent goes back to waiting on its socket right after `run()` returns, without running
+    /// the event loop. The window must already be gone from the screen by then, or it stays
+    /// there, frozen, with a spinning cursor (seen after Cancel on the second remote attempt).
+    @Test
+    func windowIsOffScreenWhenRunReturns() {
+        for attempt in 1...2 {
+            let panel = makePanel(attempt: attempt)
+            let outcome = run(panel) { panel.cancelButton.performClick(nil) }
+            #expect(outcome == .cancelled)
+            // Block the main thread like `poll` does, then ask the window server, not AppKit.
+            Thread.sleep(forTimeInterval: 0.5)
+            #expect(onScreenWindowCount() == 0, "attempt \(attempt): panel still on screen")
+        }
+    }
+
+    private func onScreenWindowCount() -> Int {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        let pid = ProcessInfo.processInfo.processIdentifier
+        return info.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid }.count
+    }
 }

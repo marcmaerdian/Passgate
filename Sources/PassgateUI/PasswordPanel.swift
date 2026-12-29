@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import QuartzCore
 import PassgateCore
 
 /// The floating password panel:
@@ -92,7 +93,21 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         }
 
         app.run()
+        removeFromScreen()
         return outcome ?? .cancelled
+    }
+
+    /// `orderOut` only marks the window as hidden; the window server learns of it the next time
+    /// the event loop runs. The agent goes straight back to waiting on its socket instead, so
+    /// without this the panel stayed on screen, frozen, with a spinning cursor.
+    private func removeFromScreen() {
+        panel.orderOut(nil)
+        panel.close()
+        CATransaction.flush()
+        let app = NSApplication.shared
+        while let event = app.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) {
+            app.sendEvent(event)
+        }
     }
 
     /// Ends the panel exactly once, whichever way comes first.
