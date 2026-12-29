@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 import ArgumentParser
@@ -14,6 +14,6 @@ struct PassgateCLI: AsyncParsableCommand {
         commandName: "passgate",
         abstract: "Answer terminal password prompts with AutoFill from the Passwords app.",
         version: "0.1.0",
-        subcommands: [AskpassCommand.self]
+        subcommands: [AskpassCommand.self, AgentCommand.self, SetupCommand.self, RemoteCommand.self]
     )
 }

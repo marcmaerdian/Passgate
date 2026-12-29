@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 /// One request for a password: what to show, for whom, and which attempt this is.

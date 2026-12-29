@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 import AppKit
@@ -22,6 +22,9 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     /// The title is fixed on purpose. The prompt comes from outside (`sudo -p`) and must never
     /// be able to pose as the question.
     static let title = "sudo needs your password"
+    /// Title for requests from a server. The host itself is shown big right below it, taken
+    /// from the Mac's ssh connection, never from the server.
+    static let remoteTitle = "sudo on a server needs your password"
 
     static let width: CGFloat = 440
     static let inset: CGFloat = 20
@@ -30,6 +33,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
 
     private let request: PasswordRequest
     private let origin: RequestOrigin
+    private let remote: RemoteDisplay?
     private let timeout: TimeInterval
 
     // Internal instead of private, so the tests can drive the panel.
@@ -43,9 +47,18 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     private var timer: Timer?
     private var outcome: PanelOutcome?
 
-    public init(request: PasswordRequest, origin: RequestOrigin, timeout: TimeInterval = PasswordPanel.defaultTimeout) {
+    /// - Parameters:
+    ///   - remote: Set for requests from a server (`passgate agent`). Then the host is shown big,
+    ///     and user and command are marked as coming from the server.
+    public init(
+        request: PasswordRequest,
+        origin: RequestOrigin,
+        remote: RemoteDisplay? = nil,
+        timeout: TimeInterval = PasswordPanel.defaultTimeout
+    ) {
         self.request = request
         self.origin = origin
+        self.remote = remote
         self.timeout = timeout
         self.panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200),
@@ -72,6 +85,11 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(field)
         app.activate()
+        // Started by launchd (`passgate agent`), no terminal handed us the focus. macOS may then
+        // refuse to activate us; ordering the floating panel to the front at least shows it.
+        if remote != nil {
+            panel.orderFrontRegardless()
+        }
 
         app.run()
         return outcome ?? .cancelled
@@ -85,7 +103,9 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         timer?.invalidate()
         timer = nil
         // The password now lives only in `outcome`. Swift strings cannot be wiped, so the
-        // best we can do is not keep further copies around.
+        // best we can do is not keep further copies around: end editing first, so the field
+        // editor lets go of its text, then empty the field.
+        panel.makeFirstResponder(nil)
         field.stringValue = ""
         panel.orderOut(nil)
 
@@ -173,6 +193,9 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         // The input row is always last: macOS opens the AutoFill menu below the password field,
         // so anything under it would be covered. This way the menu hangs below the window.
         var rows: [NSView] = [makeHeader()]
+        if let remote {
+            rows.append(makeHostRow(remote))
+        }
         if let command = origin.command {
             rows.append(makeCommandBox(command))
         }
@@ -220,7 +243,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
             logo.heightAnchor.constraint(equalToConstant: 40),
         ])
 
-        let title = NSTextField(labelWithString: Self.title)
+        let title = NSTextField(labelWithString: remote == nil ? Self.title : Self.remoteTitle)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
 
         let meta = NSTextField(labelWithAttributedString: metaText())
@@ -251,16 +274,71 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
 
         let text = NSMutableAttributedString(string: "for ", attributes: plain)
         text.append(NSAttributedString(string: request.user, attributes: bold))
-        if let terminal = origin.terminal {
+        if remote != nil {
+            text.append(NSAttributedString(string: " · from server", attributes: plain))
+        } else if let terminal = origin.terminal {
             text.append(NSAttributedString(string: " · \(terminal.displayName)", attributes: plain))
         }
         return text
     }
 
+    /// The host, big, as the Mac's ssh resolved it. A red PRD badge for production hosts, and an
+    /// orange line when the Mac could not verify which host is asking.
+    private func makeHostRow(_ remote: RemoteDisplay) -> NSView {
+        let name = NSTextField(labelWithString: remote.hostTitle)
+        name.font = .systemFont(ofSize: 22, weight: .bold)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var nameViews: [NSView] = [name]
+        if remote.isProduction {
+            nameViews.append(makeBadge("PRD", color: .systemRed))
+        }
+        let nameLine = NSStackView(views: nameViews)
+        nameLine.orientation = .horizontal
+        nameLine.alignment = .centerY
+        nameLine.spacing = 8
+
+        let detail = NSTextField(labelWithString: remote.hostDetail)
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = remote.isVerified ? .secondaryLabelColor : .systemOrange
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var lines: [NSView] = [nameLine, detail]
+        if let claim = remote.serverClaim {
+            let claimLabel = NSTextField(labelWithString: "server calls itself \(claim)")
+            claimLabel.font = .systemFont(ofSize: 11)
+            claimLabel.textColor = .tertiaryLabelColor
+            claimLabel.lineBreakMode = .byTruncatingTail
+            claimLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            lines.append(claimLabel)
+        }
+
+        let stack = NSStackView(views: lines)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        return stack
+    }
+
+    /// Small coloured capsule with white text, for example the PRD badge.
+    private func makeBadge(_ text: String, color: NSColor) -> NSView {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 11, weight: .bold)
+        label.textColor = .white
+        return RoundedBackgroundView(
+            wrapping: label,
+            padding: NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6),
+            fillColor: color,
+            cornerRadius: 4
+        )
+    }
+
     /// Rounded box: small "command" label, then sudo's command line in monospace.
     /// The text is already cleaned and is only displayed, never interpreted.
     private func makeCommandBox(_ command: String) -> NSView {
-        let label = NSTextField(labelWithString: "command")
+        let label = NSTextField(labelWithString: remote == nil ? "command" : "command from server")
         label.font = .systemFont(ofSize: 11)
         label.textColor = .secondaryLabelColor
         label.setContentHuggingPriority(.required, for: .horizontal)

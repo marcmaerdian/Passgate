@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 import Darwin
@@ -33,7 +33,10 @@ enum TerminalPasswordReader {
         }
         guard result != nil else { return nil }
 
+        // Decoded straight from the buffer, without an intermediate array that would stay unwiped.
         let length = buffer.firstIndex(of: 0) ?? buffer.count
-        return String(decoding: buffer[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return buffer.withUnsafeBytes { bytes in
+            String(decoding: UnsafeRawBufferPointer(rebasing: bytes[..<length]), as: UTF8.self)
+        }
     }
 }

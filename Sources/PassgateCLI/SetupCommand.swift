@@ -1,0 +1,152 @@
+//
+//  Passgate
+//
+//  Created by Marc Märdian on 29.12.26.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
+//
+
+import ArgumentParser
+import Foundation
+import PassgateCore
+
+/// `passgate setup`: prepares the Mac for sudo on servers.
+///
+/// Writes the LaunchAgent and a marked block in `~/.ssh/config`, both removable with
+/// `--remove`. It does not load the LaunchAgent and never touches a server; it prints those
+/// steps instead.
+struct SetupCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "setup",
+        abstract: "Set up the Mac for sudo on servers: LaunchAgent and ssh RemoteForward.",
+        discussion: """
+            Writes ~/Library/LaunchAgents/\(SetupFiles.agentLabel).plist and a marked block in \
+            ~/.ssh/config that forwards the agent socket to the given hosts. Run with --dry-run \
+            first to see every change. Undo with --remove.
+            """
+    )
+
+    @Option(name: .customLong("host"), help: "Host pattern from ~/.ssh/config to forward the agent to. Repeat for more.")
+    var hosts: [String] = []
+
+    @Option(help: "Absolute path of the passgate binary the LaunchAgent starts. Default: this binary.")
+    var program: String?
+
+    @Flag(help: "Show what would change, change nothing.")
+    var dryRun = false
+
+    @Flag(help: "Remove the LaunchAgent and the ssh config block again.")
+    var remove = false
+
+    func validate() throws {
+        if !remove && hosts.isEmpty {
+            throw ValidationError("Name at least one host: --host <pattern>. `Host *` is not used on purpose.")
+        }
+        if hosts.contains(where: { $0.contains(where: \.isWhitespace) }) {
+            throw ValidationError("Pass one pattern per --host.")
+        }
+    }
+
+    func run() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let runner = CommandRunner(dryRun: dryRun)
+        let socketFolder = home.appending(path: SetupFiles.socketFolder)
+        let socketPath = socketFolder.appending(path: SetupFiles.socketName).path(percentEncoded: false)
+        let plist = home.appending(path: "Library/LaunchAgents/\(SetupFiles.agentLabel).plist")
+        let sshConfig = home.appending(path: ".ssh/config")
+        if dryRun { print("Dry run, nothing is changed.\n") }
+
+        if remove {
+            try removeAll(plist: plist, sshConfig: sshConfig, runner: runner)
+            return
+        }
+
+        // 1. Private socket folder.
+        print("1. Socket folder \(socketFolder.path(percentEncoded: false)) (mode 0700)")
+        if !dryRun {
+            try FileManager.default.createDirectory(at: socketFolder, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketFolder.path(percentEncoded: false))
+        }
+
+        // 2. LaunchAgent.
+        let programPath = try resolvedProgram()
+        print("2. LaunchAgent")
+        let log = home.appending(path: "Library/Logs/passgate-agent.log").path(percentEncoded: false)
+        try runner.write(
+            SetupFiles.launchAgentPlist(program: programPath, socketPath: socketPath, logPath: log),
+            to: plist
+        )
+
+        // 3. ssh config block.
+        print("3. ~/.ssh/config")
+        let current = (try? String(contentsOf: sshConfig, encoding: .utf8)) ?? ""
+        let body = SetupFiles.sshConfigBlock(hosts: hosts, macSocketPath: socketPath)
+        let updated = MarkedBlock.insert(body, into: current)
+        if updated == current {
+            print("  already up to date")
+        } else {
+            try backup(sshConfig, runner: runner)
+            try runner.write(updated, to: sshConfig, mode: 0o600, preview: MarkedBlock.insert(body, into: ""))
+        }
+
+        print("""
+
+            Next steps (run them yourself):
+              launchctl bootout gui/$(id -u)/\(SetupFiles.agentLabel) 2>/dev/null
+              launchctl bootstrap gui/$(id -u) \(plist.path(percentEncoded: false))
+              passgate remote install <host>
+
+            \(SetupFiles.sshdConfigHint)
+            """)
+    }
+
+    private func removeAll(plist: URL, sshConfig: URL, runner: CommandRunner) throws {
+        print("1. ~/.ssh/config")
+        if let current = try? String(contentsOf: sshConfig, encoding: .utf8), MarkedBlock.contains(current) {
+            try backup(sshConfig, runner: runner)
+            try runner.write(MarkedBlock.remove(from: current), to: sshConfig, mode: 0o600, preview: "(the passgate block removed, nothing else)")
+        } else {
+            print("  no passgate block")
+        }
+
+        print("2. LaunchAgent")
+        print("  first run: launchctl bootout gui/$(id -u)/\(SetupFiles.agentLabel)")
+        if FileManager.default.fileExists(atPath: plist.path(percentEncoded: false)) {
+            if dryRun {
+                print("  would delete \(plist.path(percentEncoded: false))")
+            } else {
+                try FileManager.default.removeItem(at: plist)
+                print("  deleted \(plist.path(percentEncoded: false))")
+            }
+        } else {
+            print("  not installed")
+        }
+    }
+
+    /// `<file>.passgate-backup`, so a hand-edited config can always be restored.
+    private func backup(_ file: URL, runner: CommandRunner) throws {
+        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
+        let copy = file.appendingPathExtension("passgate-backup")
+        if dryRun {
+            print("  would back up to \(copy.path(percentEncoded: false))")
+            return
+        }
+        try? FileManager.default.removeItem(at: copy)
+        try FileManager.default.copyItem(at: file, to: copy)
+    }
+
+    /// The binary launchd starts: given, or this one, with links resolved.
+    private func resolvedProgram() throws -> String {
+        if let program {
+            guard program.hasPrefix("/") else { throw ValidationError("--program must be an absolute path.") }
+            return program
+        }
+        guard let url = HelperLocation.runningExecutable() else {
+            throw ValidationError("Cannot tell where this binary lives, pass --program.")
+        }
+        let path = url.path(percentEncoded: false)
+        if path.contains("/.build/") {
+            print("  note: this binary is inside .build; copy it to ~/.local/bin and pass --program")
+        }
+        return path
+    }
+}

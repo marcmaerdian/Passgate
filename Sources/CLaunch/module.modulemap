@@ -1,0 +1,4 @@
+module CLaunch [system] {
+    header "CLaunch.h"
+    export *
+}

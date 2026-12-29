@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 import CoreGraphics
@@ -14,8 +14,8 @@ import PassgateCore
 ///
 /// Must run before anything touches AppKit: without a window server, `NSApplication.shared`
 /// aborts the whole process instead of returning an error.
-enum SessionProbe {
-    static func currentSituation() -> PromptChannel.Situation {
+public enum SessionProbe {
+    public static func currentSituation() -> PromptChannel.Situation {
         let environment = ProcessInfo.processInfo.environment
         return PromptChannel.Situation(
             hasGraphicalSession: hasGraphicalSession(),
@@ -28,7 +28,7 @@ enum SessionProbe {
     /// True if this process belongs to a GUI session that is on screen right now.
     /// `CGSessionCopyCurrentDictionary` returns nil outside a GUI session, for example over ssh.
     /// "On console" is false when the session sits in the background after fast user switching.
-    private static func hasGraphicalSession() -> Bool {
+    public static func hasGraphicalSession() -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         return session[kCGSessionOnConsoleKey] as? Bool ?? false
     }

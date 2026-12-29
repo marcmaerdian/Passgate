@@ -2,7 +2,7 @@
 //  Passgate
 //
 //  Created by Marc Märdian on 28.12.26.
-//  Copyright © 2026 Marc Märdian Software Development. All rights reserved.
+//  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
 import Foundation
@@ -18,6 +18,8 @@ public enum AskpassFlow {
     /// - Parameter prompt: The raw prompt sudo passed as first argument, untrusted.
     /// - Returns: How the run ended. The caller exits with its `rawValue`.
     public static func run(prompt: String?) -> PassgateExit {
+        // A crash while the password is in memory must not write it to disk.
+        FileDescriptorIO.disableCoreDumps()
         let request = makeRequest(prompt: prompt)
 
         // Decided before anything touches AppKit, see `SessionProbe`.
@@ -41,6 +43,10 @@ public enum AskpassFlow {
     }
 
     /// Writes the password for sudo and turns the outcome into an exit code.
+    ///
+    /// The password is passed along, never stored in a property, and the process exits right
+    /// after, which keeps its lifetime as short as Swift strings allow. Nothing about it, not
+    /// even its length, is written anywhere but stdout.
     private static func hand(over password: String) -> PassgateExit {
         PasswordOutput.write(password) ? .success : .internalError
     }
