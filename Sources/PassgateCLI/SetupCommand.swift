@@ -47,12 +47,13 @@ struct SetupCommand: ParsableCommand {
     }
 
     func run() throws {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = SetupFiles.home(environment: ProcessInfo.processInfo.environment)
         let runner = CommandRunner(dryRun: dryRun)
         let socketFolder = home.appending(path: SetupFiles.socketFolder)
         let socketPath = socketFolder.appending(path: SetupFiles.socketName).path(percentEncoded: false)
         let plist = home.appending(path: "Library/LaunchAgents/\(SetupFiles.agentLabel).plist")
-        let sshConfig = home.appending(path: ".ssh/config")
+        let sshFolder = home.appending(path: ".ssh")
+        let sshConfig = SetupFiles.followingLink(sshFolder.appending(path: "config"))
         if dryRun { print("Dry run, nothing is changed.\n") }
 
         if remove {
@@ -78,6 +79,10 @@ struct SetupCommand: ParsableCommand {
 
         // 3. ssh config block.
         print("3. ~/.ssh/config")
+        if sshConfig != sshFolder.appending(path: "config") {
+            print("  is a link, editing \(sshConfig.path(percentEncoded: false))")
+        }
+        try createSSHFolderIfMissing(sshFolder)
         let current = (try? String(contentsOf: sshConfig, encoding: .utf8)) ?? ""
         let body = SetupFiles.sshConfigBlock(hosts: hosts, macSocketPath: socketPath)
         let updated = MarkedBlock.insert(body, into: current)
@@ -87,6 +92,7 @@ struct SetupCommand: ParsableCommand {
             try backup(sshConfig, runner: runner)
             try runner.write(updated, to: sshConfig, mode: 0o600, preview: MarkedBlock.insert(body, into: ""))
         }
+        warnAboutForwarding(config: updated, socketPath: socketPath)
 
         print("""
 
@@ -97,6 +103,36 @@ struct SetupCommand: ParsableCommand {
 
             \(SetupFiles.sshdConfigHint)
             """)
+    }
+
+    /// `~/.ssh` with mode 0700 if it does not exist yet; an existing folder is left as it is.
+    private func createSSHFolderIfMissing(_ folder: URL) throws {
+        guard !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
+        if dryRun {
+            print("  would create \(folder.path(percentEncoded: false)) (mode 0700)")
+            return
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        print("  created \(folder.path(percentEncoded: false)) (mode 0700)")
+    }
+
+    /// Asks `ssh -G` about every pattern, against the config as it is (or would be) written.
+    /// Only warns: the config may be meant for a later setup, and ssh is the final judge anyway.
+    private func warnAboutForwarding(config: String, socketPath: String) {
+        let checkFile = FileManager.default.temporaryDirectory
+            .appending(path: "passgate-ssh-config-\(ProcessInfo.processInfo.processIdentifier)")
+        guard (try? Data(config.utf8).write(to: checkFile, options: .atomic)) != nil else { return }
+        defer { try? FileManager.default.removeItem(at: checkFile) }
+        for pattern in hosts {
+            let name = SSHConfigCheck.example(for: pattern)
+            guard let dump = SSHConfigCheck.configDump(name: name, configFile: checkFile) else {
+                print("  warning: `ssh -G \(name)` failed, could not check the forward for \(pattern)")
+                continue
+            }
+            for finding in SSHConfigCheck.findings(pattern: pattern, dump: dump, macSocketPath: socketPath) {
+                print("  warning: \(finding.message)")
+            }
+        }
     }
 
     private func removeAll(plist: URL, sshConfig: URL, runner: CommandRunner) throws {

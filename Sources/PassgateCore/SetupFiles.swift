@@ -5,9 +5,26 @@
 //  Copyright © 2026 Marc Märdian Software Development. Licensed under the MIT License.
 //
 
+import Foundation
+
 /// The contents `passgate setup` and `passgate remote install` write. Pure text, so every line
 /// is covered by tests; the commands only decide where it goes.
 public enum SetupFiles {
+    /// The home folder: the account's, or `$PASSGATE_HOME` so tests can run `setup` for real in a
+    /// temporary folder. (`FileManager` ignores `$HOME`.)
+    public static func home(environment: [String: String]) -> URL {
+        if let override = environment["PASSGATE_HOME"], !override.isEmpty {
+            return URL(filePath: override, directoryHint: .isDirectory)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    /// A linked config (dotfiles) is edited where it lives, never replaced by a plain file.
+    public static func followingLink(_ file: URL) -> URL {
+        let isLink = (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        return isLink ? file.resolvingSymlinksInPath() : file
+    }
+
     /// launchd label of the agent, also the plist's file name.
     public static let agentLabel = "de.marcmaerdian.passgate.agent"
 
