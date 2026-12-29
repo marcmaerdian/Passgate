@@ -10,6 +10,7 @@ import Foundation
 import PassgateAskpass
 import PassgateCore
 import PassgateUI
+import Synchronization
 
 /// `passgate agent`: answers password requests from servers.
 ///
@@ -115,24 +116,112 @@ public enum AgentService {
             attempt: wireRequest.attempt
         )
         let command = wireRequest.command.flatMap(PromptSanitizer.sanitize)
-        let panel = PasswordPanel(
-            request: request,
-            origin: RequestOrigin(terminal: nil, command: command),
-            remote: display
-        )
-
-        switch panel.run() {
-        case .password(let password):
-            var bytes = Array(password.utf8)
+        let answer = ask(request: request, command: command, display: display, origin: origin)
+        switch answer {
+        case .password(var bytes, let how):
             defer { WireFormat.wipe(&bytes) }
             reply(.password(bytes), on: connection)
-            log("\(display.hostTitle): password handed over")
-        case .cancelled:
-            reply(.declined(.cancelled), on: connection)
-            log("\(display.hostTitle): cancelled")
-        case .timedOut:
-            reply(.declined(.timedOut), on: connection)
-            log("\(display.hostTitle): timed out")
+            log("\(display.hostTitle): \(how)")
+        case .declined(let reason):
+            reply(.declined(reason), on: connection)
+            log("\(display.hostTitle): \(reason == .timedOut ? "timed out" : "cancelled")")
+        }
+    }
+
+    enum Answer {
+        case password([UInt8], how: String)
+        case declined(PassgateExit)
+    }
+
+    /// The panel, with Touch ID for a saved password and the "remember" checkbox.
+    static func ask(request: PasswordRequest, command: String?, display: RemoteDisplay, origin: RemoteOrigin) -> Answer {
+        // Only for a host the Mac itself identified, with a known login.
+        var key: RememberKey?
+        if case .ssh(let host) = origin, display.isVerified { key = RememberKey(host) }
+        let store = RememberStore(
+            directory: RememberStore.defaultDirectory(environment: ProcessInfo.processInfo.environment),
+            sealer: SecureEnclaveSealer()
+        )
+        let canRemember = key != nil && SecureEnclaveSealer.isAvailable
+        let plan = RememberPlan.make(
+            record: key.flatMap(store.record(for:)),
+            attempt: request.attempt,
+            isProduction: display.isProduction,
+            canRemember: canRemember,
+            hostTitle: display.hostTitle,
+            now: Date()
+        )
+        if let key {
+            store.apply(plan.change, for: key)
+            if plan.change == .delete, plan.notice == .savedRejected {
+                log("\(display.hostTitle): saved password rejected by sudo, removed")
+            }
+        }
+
+        var notice = plan.notice.map(Self.panelNotice)
+        var offer = plan.offer.map { RememberChoice(label: $0.label, startsChecked: $0.startsChecked) }
+        var useTouchID = plan.ask == .touchID
+        while true {
+            let gate = TouchIDGate()
+            let approvalBox = ApprovalBox()
+            let saved: SavedPasswordAsk? = useTouchID ? SavedPasswordAsk(
+                reason: "send the saved password to \(display.hostTitle)\(display.isProduction ? " (production)" : "")",
+                unlock: { reason, done in
+                    gate.ask(reason: reason) { answer in
+                        guard case .approved(let approval) = answer else { return done(.notApproved) }
+                        approvalBox.set(approval)
+                        done(.approved)
+                    }
+                },
+                cancel: { gate.cancel() },
+                rememberInstead: RememberChoice(label: "Remember the new password · Touch ID", startsChecked: !display.isProduction)
+            ) : nil
+
+            let panel = PasswordPanel(
+                request: request,
+                origin: RequestOrigin(terminal: nil, command: command),
+                remote: display,
+                notice: notice,
+                remember: offer,
+                saved: saved
+            )
+            switch panel.run() {
+            case .password(let password):
+                let bytes = Array(password.utf8)
+                if let key, panel.rememberChecked {
+                    do {
+                        try store.save(bytes, for: key, alias: display.hostTitle, now: Date())
+                        return .password(bytes, how: "password handed over, remembered once sudo takes it")
+                    } catch {
+                        log("\(display.hostTitle): could not remember the password (\(error))")
+                    }
+                }
+                return .password(bytes, how: "password handed over")
+            case .savedPasswordApproved:
+                guard let key, let approval = approvalBox.approval else { return .declined(.internalError) }
+                do {
+                    let bytes = try store.open(for: key, approval: approval, now: Date())
+                    return .password(bytes, how: "saved password handed over after Touch ID")
+                } catch {
+                    // Fingerprints changed, or the file is broken: it will never open again.
+                    store.delete(key)
+                    log("\(display.hostTitle): saved password could not be opened, removed")
+                    notice = .savedUnusable
+                    offer = RememberChoice(label: "Remember the new password · Touch ID", startsChecked: !display.isProduction)
+                    useTouchID = false
+                }
+            case .cancelled:
+                return .declined(.cancelled)
+            case .timedOut:
+                return .declined(.timedOut)
+            }
+        }
+    }
+
+    private static func panelNotice(_ notice: RememberPlan.Notice) -> PanelNotice {
+        switch notice {
+        case .wrongPassword: .wrongPassword
+        case .savedRejected: .savedRejected
         }
     }
 
@@ -161,4 +250,12 @@ public enum AgentService {
     private static func log(_ message: String) {
         StandardError.write("agent: \(message)")
     }
+}
+
+/// Carries the Touch ID approval from the system dialog's reply (any thread) to the store.
+final class ApprovalBox: Sendable {
+    private let lock = Mutex<TouchIDApproval?>(nil)
+
+    func set(_ approval: TouchIDApproval) { lock.withLock { $0 = approval } }
+    var approval: TouchIDApproval? { lock.withLock { $0 } }
 }

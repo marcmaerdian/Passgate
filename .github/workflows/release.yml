@@ -2,7 +2,7 @@
 # publishes them as a GitHub release and, if the secret TAP_TOKEN exists, updates the formula in
 # marcmaerdian/homebrew-tap.
 #
-# Trigger: git tag v0.1.4 && git push origin v0.1.4
+# Trigger: git tag v0.1.6 && git push origin v0.1.6
 # The tag must match the version in Sources/PassgateCLI/PassgateCLI.swift.
 name: Release
 

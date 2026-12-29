@@ -153,7 +153,9 @@ swift test
 ```
 
 The panel tests open real windows and only run on request:
-`PASSGATE_UI_TESTS=1 swift test --filter PasswordPanelTests`.
+`PASSGATE_UI_TESTS=1 swift test --filter 'PasswordPanelTests|RememberPanelTests'`. With
+`PASSGATE_RENDER_DIR=<folder>` as well, the remember tests write every panel state as a PNG,
+in light and dark.
 
 `PASSGATE_HOME=<folder>` makes `passgate setup` use that folder instead of your home, to try
 real (not dry) runs without touching your own files:
@@ -173,6 +175,32 @@ sudo only cares about 0 (read the password from stdout) versus anything else (gi
 | 5 | Mac and server speak different protocol versions |
 | 64 | Usage error (`passgate` subcommands only) |
 
+## Remembered passwords
+
+Only for requests from a server the Mac identified itself (`ssh -G`), keyed by user, host name
+and port as the Mac resolves them, never by a name the server sends.
+
+- **Sealing.** Each password gets its own P-256 key in the Secure Enclave, created with
+  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `.biometryCurrentSet`: Touch ID with the
+  fingerprints enrolled right now, no passcode fallback. A one-time key agrees on a secret
+  with it, HKDF-SHA256 derives an AES-GCM key, and the canonical `user@host:port` is
+  authenticated with the ciphertext. Sealing needs no fingerprint, opening does.
+- **Storage.** `~/.passgate/remembered/<sha256 of the login>.json`, folder 0700, files 0600:
+  the wrapped Secure Enclave key (useless on another Mac), the ciphertext and dates. No
+  keychain, so no entitlement and no signed app bundle is needed; the Homebrew binaries work
+  as they are.
+- **Touch ID.** `LAContext` with `touchIDAuthenticationAllowableReuseDuration = 0`, so every
+  request asks again; the system dialog names the host, and "(production)" for PRD hosts.
+- **Accepted or not.** A typed password is saved unconfirmed and only offered with Touch ID
+  once sudo took it: when the next request is a new sudo (attempt 1), or comes later than
+  `RememberPlan.retryWindow` (60 s). A retry within that window means sudo rejected it, and it
+  is deleted, a typed one silently, a saved one with a red notice in the panel. If the
+  fingerprints change, the key no longer opens; Passgate deletes the file and asks again.
+- **Not for the Mac itself.** `sudo` on the Mac keeps using AutoFill from the Passwords app.
+
+The keychain layer sits behind `SecretSealer`; the tests use a fake, plus one test against the
+real Secure Enclave that seals and checks that nothing opens without Touch ID.
+
 ## Limits
 
 - Whoever has root on a server can trigger a panel while you are connected, and could read a
@@ -191,8 +219,8 @@ another version is answered with exit code 5. See `Sources/PassgateWire`.
 
 1. Set the version in `Sources/PassgateCLI/PassgateCLI.swift`, commit and push, then tag:
    ```bash
-   git tag v0.1.4
-   git push origin v0.1.4
+   git tag v0.1.6
+   git push origin v0.1.6
    ```
 2. `.github/workflows/release.yml` then
    - checks that the tag matches the version in the code,

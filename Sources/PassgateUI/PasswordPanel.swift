@@ -36,6 +36,12 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     private let origin: RequestOrigin
     private let remote: RemoteDisplay?
     private let timeout: TimeInterval
+    private var notice: PanelNotice?
+    private var remember: RememberChoice?
+    private var saved: SavedPasswordAsk?
+
+    /// Whether the user wants the typed password remembered; read after `run()`.
+    public private(set) var rememberChecked = false
 
     // Internal instead of private, so the tests can drive the panel.
     let panel: NSPanel
@@ -43,6 +49,10 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     let okButton = NSButton(title: "OK", target: nil, action: nil)
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     let timeoutBar = TimeoutBar()
+    let rememberBox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let typeInsteadButton = NSButton(title: "Type a different password", target: nil, action: nil)
+
+    private var isProduction: Bool { remote?.isProduction ?? false }
 
     private var deadline = Date.distantFuture
     private var timer: Timer?
@@ -51,16 +61,25 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     /// - Parameters:
     ///   - remote: Set for requests from a server (`passgate agent`). Then the host is shown big,
     ///     and user and command are marked as coming from the server.
+    ///   - notice: The red status line; by default "wrong password" from attempt 2 on.
+    ///   - remember: Shows the "remember" checkbox under the field.
+    ///   - saved: A saved password is waiting: Touch ID instead of the field.
     public init(
         request: PasswordRequest,
         origin: RequestOrigin,
         remote: RemoteDisplay? = nil,
-        timeout: TimeInterval = PasswordPanel.defaultTimeout
+        timeout: TimeInterval = PasswordPanel.defaultTimeout,
+        notice: PanelNotice? = nil,
+        remember: RememberChoice? = nil,
+        saved: SavedPasswordAsk? = nil
     ) {
         self.request = request
         self.origin = origin
         self.remote = remote
         self.timeout = timeout
+        self.notice = notice ?? (request.attempt > 1 ? .wrongPassword : nil)
+        self.remember = remember
+        self.saved = saved
         self.panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200),
             styleMask: [.titled, .closable],
@@ -92,6 +111,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
             panel.orderFrontRegardless()
         }
 
+        startTouchID()
         app.run()
         removeFromScreen()
         return outcome ?? .cancelled
@@ -114,6 +134,10 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     private func finish(_ result: PanelOutcome) {
         guard outcome == nil else { return }
         outcome = result
+        if let saved {
+            self.saved = nil
+            saved.cancel()
+        }
 
         timer?.invalidate()
         timer = nil
@@ -135,12 +159,53 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         }
     }
 
+    // MARK: - Touch ID
+
+    /// With a saved password, the system Touch ID dialog opens right away.
+    private func startTouchID() {
+        guard let saved else { return }
+        saved.unlock(saved.reason) { [weak self] answer in
+            // Through the run loop, not a Task: the panel may run inside a main-queue job
+            // (the tests do), where the main queue would never get to it.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { self?.touchIDAnswered(answer) }
+            }
+        }
+    }
+
+    private func touchIDAnswered(_ answer: SavedPasswordAsk.Answer) {
+        // The user may have switched to typing, or the panel ended, meanwhile.
+        guard saved != nil, outcome == nil else { return }
+        switch answer {
+        case .approved: finish(.savedPasswordApproved)
+        case .notApproved: switchToTyping(notice: .touchIDFailed)
+        }
+    }
+
+    /// "Type a different password", or Touch ID did not go through.
+    @objc func typeInstead(_ sender: Any?) {
+        switchToTyping(notice: nil)
+    }
+
+    private func switchToTyping(notice: PanelNotice?) {
+        guard let saved else { return }
+        self.saved = nil
+        saved.cancel()
+        self.notice = notice
+        self.remember = saved.rememberInstead
+        let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        buildContent()
+        panel.setFrameTopLeftPoint(topLeft)
+        panel.makeFirstResponder(field)
+    }
+
     // MARK: - Actions
 
     /// OK button or Enter in the field. An empty field is ignored.
     @objc func submit(_ sender: Any?) {
         let password = field.stringValue
         guard !password.isEmpty else { return }
+        rememberChecked = remember != nil && rememberBox.state == .on
         finish(.password(password))
     }
 
@@ -191,7 +256,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     }
 
     private func refreshOKButton() {
-        okButton.isEnabled = !field.stringValue.isEmpty
+        okButton.isEnabled = saved == nil && !field.stringValue.isEmpty
     }
 
     // MARK: - Layout
@@ -214,7 +279,11 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         if let command = origin.command {
             rows.append(makeCommandBox(command))
         }
-        rows.append(contentsOf: [makeStatusRow(), makeInputRow()])
+        if let saved {
+            rows.append(contentsOf: [makeTouchIDBox(saved), makeTouchIDFooter()])
+        } else {
+            rows.append(contentsOf: [makeStatusRow(), makeInputRow()])
+        }
 
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
@@ -228,6 +297,14 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
 
         // The bar sits outside the stack: flush under the title bar, edge to edge.
         let content = NSView()
+        // Production: a red frame and a red timeout bar, on top of the PRD badge.
+        timeoutBar.color = isProduction ? .systemRed : nil
+        if isProduction {
+            content.wantsLayer = true
+            content.layer?.borderWidth = 1.5
+            content.layer?.borderColor = NSColor.systemRed.cgColor
+        }
+        timeoutBar.removeFromSuperview()
         timeoutBar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(timeoutBar)
         content.addSubview(stack)
@@ -372,30 +449,96 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         return RoundedBackgroundView(wrapping: line, padding: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
     }
 
-    /// Red warning from attempt 2 on. On attempt 1 the row stays empty but keeps its height.
+    /// The red notice (wrong password, rejected saved password) and the "remember" checkbox.
+    /// Without either, the row stays empty but keeps its height, so attempt 2 does not jump.
     private func makeStatusRow() -> NSView {
-        let row = NSView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.heightAnchor.constraint(equalToConstant: Self.statusRowHeight).isActive = true
-        guard request.attempt > 1 else { return row }
+        var lines: [NSView] = []
+        if let notice {
+            let symbol = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
+            let icon = NSImageView(image: symbol ?? NSImage())
+            icon.contentTintColor = .systemRed
 
-        let symbol = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
+            let label = NSTextField(labelWithString: notice.text)
+            label.textColor = .systemRed
+            label.font = .systemFont(ofSize: 12)
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let warning = NSStackView(views: [icon, label])
+            warning.orientation = .horizontal
+            warning.spacing = 5
+            lines.append(warning)
+        }
+        if let remember {
+            rememberBox.title = remember.label
+            rememberBox.state = remember.startsChecked ? .on : .off
+            rememberBox.font = .systemFont(ofSize: 12)
+            lines.append(rememberBox)
+        }
+        let row = NSStackView(views: lines)
+        row.orientation = .vertical
+        row.alignment = .leading
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.statusRowHeight).isActive = true
+        return row
+    }
+
+    /// Rounded box with a red fingerprint: the saved password goes out after Touch ID.
+    private func makeTouchIDBox(_ saved: SavedPasswordAsk) -> NSView {
+        let symbol = NSImage(systemSymbolName: "touchid", accessibilityDescription: "Touch ID")?
+            .withSymbolConfiguration(.init(pointSize: 30, weight: .regular))
         let icon = NSImageView(image: symbol ?? NSImage())
         icon.contentTintColor = .systemRed
+        icon.setContentHuggingPriority(.required, for: .horizontal)
 
-        let label = NSTextField(labelWithString: "Wrong password, try again")
-        label.textColor = .systemRed
-        label.font = .systemFont(ofSize: 12)
+        let title = NSTextField(labelWithString: "Touch ID to send the saved password")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
 
-        let warning = NSStackView(views: [icon, label])
-        warning.orientation = .horizontal
-        warning.spacing = 5
-        warning.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(warning)
-        NSLayoutConstraint.activate([
-            warning.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            warning.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-        ])
+        var texts: [NSView] = [title]
+        if isProduction, let remote {
+            let target = NSTextField(labelWithString: "to \(remote.hostTitle) (production)")
+            target.font = .systemFont(ofSize: 12, weight: .medium)
+            target.textColor = .systemRed
+            texts.append(target)
+        }
+        let waiting = NSTextField(labelWithString: "Waiting for your fingerprint …")
+        waiting.font = .systemFont(ofSize: 12)
+        waiting.textColor = .secondaryLabelColor
+        texts.append(waiting)
+
+        let column = NSStackView(views: texts)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+
+        let line = NSStackView(views: [icon, column])
+        line.orientation = .horizontal
+        line.alignment = .centerY
+        line.spacing = 12
+        return RoundedBackgroundView(wrapping: line, padding: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
+    }
+
+    /// "Type a different password" on the left, Cancel on the right.
+    private func makeTouchIDFooter() -> NSView {
+        typeInsteadButton.isBordered = false
+        typeInsteadButton.attributedTitle = NSAttributedString(
+            string: "Type a different password",
+            attributes: [.foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: 12)]
+        )
+        typeInsteadButton.target = self
+        typeInsteadButton.action = #selector(typeInstead(_:))
+
+        cancelButton.target = self
+        cancelButton.action = #selector(cancel(_:))
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [typeInsteadButton, spacer, cancelButton])
+        row.orientation = .horizontal
+        row.alignment = .centerY
         return row
     }
 
@@ -414,6 +557,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
 
         for button in [cancelButton, okButton] {
             button.setContentHuggingPriority(.required, for: .horizontal)
+            button.removeConstraints(button.constraints.filter { $0.firstAttribute == .width })
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
         }
 

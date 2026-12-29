@@ -7,7 +7,8 @@
 
 /// Which hosts are production, read from `~/.config/passgate/hosts`.
 ///
-/// Production hosts get a red badge in the panel and can never be remembered. The file is
+/// Production hosts get a red badge and frame in the panel, and the "remember" checkbox
+/// never starts ticked for them. The file is
 /// optional and looks like this:
 ///
 /// ```

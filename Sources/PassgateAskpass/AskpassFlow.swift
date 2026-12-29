@@ -31,6 +31,8 @@ public enum AskpassFlow {
             case .password(let password): return hand(over: password)
             case .cancelled: return .cancelled
             case .timedOut: return .timedOut
+            // Only the agent offers saved passwords.
+            case .savedPasswordApproved: return .internalError
             }
 
         case .terminal:

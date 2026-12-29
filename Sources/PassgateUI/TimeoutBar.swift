@@ -22,13 +22,18 @@ final class TimeoutBar: NSView {
         }
     }
 
+    /// nil: the accent colour. Production hosts get red.
+    var color: NSColor? {
+        didSet { needsDisplay = true }
+    }
+
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.separatorColor.setFill()
         bounds.fill()
 
-        NSColor.controlAccentColor.withAlphaComponent(0.7).setFill()
+        (color ?? NSColor.controlAccentColor).withAlphaComponent(0.7).setFill()
         var filled = bounds
         filled.size.width = bounds.width * CGFloat(min(1, max(0, fraction)))
         filled.fill()
