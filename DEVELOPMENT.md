@@ -54,6 +54,16 @@ sudo -A whoami
 | `passgate remote install <host>` | Helper and shell block on one server |
 | `passgate remote uninstall <host>` | Removes both again |
 
+`add` also sets `StreamLocalBindUnlink yes` on the server after asking (`ssh -t host sudo sh -c
+…`, which writes `/etc/ssh/sshd_config.d/passgate.conf`, runs `sshd -t` and reloads sshd; a
+configuration sshd rejects is removed again). It skips the step when the setting is already
+there, or when sshd reads no `sshd_config.d`; `--skip-sshd` leaves sshd alone. `remove` offers
+to delete the file again, default no.
+
+When `passgate-remote` finds its own socket but nobody listens (`ECONNREFUSED`: left over from a
+dropped session whose socket the new login could not replace), it removes the file, says so on
+stderr, and asks in the terminal; the next login works again.
+
 `add` and `remove` accept `--dry-run`, `--yes` (no question) and `--program`; `remove --mac-only`
 is for a server that is gone. In tests, `$PASSGATE_SSH` and `$PASSGATE_SCP` replace ssh and scp
 with stand-ins that act on a local folder, and with `$PASSGATE_HOME` set nothing is loaded into
@@ -62,7 +72,8 @@ launchd.
 ### What `passgate setup` changes
 
 `setup` creates `~/.passgate` (mode 0700), writes the LaunchAgent (pointing at the `passgate`
-you run it with, or `--program`), and adds a marked block to `~/.ssh/config` (a copy is kept as
+you run it with, or `--program`; for Homebrew the stable `<prefix>/opt/passgate/bin/passgate`,
+which survives upgrades, not the versioned Cellar path), and adds a marked block to `~/.ssh/config` (a copy is kept as
 `config.passgate-backup`). A missing `~/.ssh` is created with mode 0700; if `~/.ssh/config` is a
 link (dotfiles), the file it points to is edited and the link stays:
 
@@ -219,8 +230,8 @@ another version is answered with exit code 5. See `Sources/PassgateWire`.
 
 1. Set the version in `Sources/PassgateCLI/PassgateCLI.swift`, commit and push, then tag:
    ```bash
-   git tag v0.1.6
-   git push origin v0.1.6
+   git tag v0.1.7
+   git push origin v0.1.7
    ```
 2. `.github/workflows/release.yml` then
    - checks that the tag matches the version in the code,

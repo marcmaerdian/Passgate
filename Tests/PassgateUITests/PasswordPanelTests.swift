@@ -56,6 +56,30 @@ struct PasswordPanelTests {
         #expect(outcome == .password("hunter2"))
     }
 
+    /// The agent has no menu bar; ⌘A (and with it ⌘V, ⌘C, ⌘X) must still reach the field.
+    /// ⌘A stands in for the others, so the test leaves the clipboard alone.
+    @Test
+    func commandKeysReachTheFieldWithoutAMenu() {
+        let panel = makePanel()
+        var selected = NSRange(location: NSNotFound, length: 0)
+        let outcome = run(panel) {
+            panel.field.stringValue = "hunter2"
+            panel.panel.makeFirstResponder(panel.field)
+            let editor = panel.panel.fieldEditor(false, for: panel.field) as? NSTextView
+            editor?.setSelectedRange(NSRange(location: 0, length: 0))
+            let commandA = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                windowNumber: panel.panel.windowNumber, context: nil, characters: "a",
+                charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0
+            )!
+            _ = panel.panel.performKeyEquivalent(with: commandA)
+            selected = editor?.selectedRange() ?? selected
+            panel.cancel(nil)
+        }
+        #expect(outcome == .cancelled)
+        #expect(selected == NSRange(location: 0, length: 7), "selected \(selected)")
+    }
+
     @Test
     func escapeCancels() {
         let panel = makePanel()

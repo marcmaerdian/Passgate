@@ -29,6 +29,8 @@ public enum RemoteFlow {
         // A request is never an answer.
         case .reply(.request): .exit(.internalError)
         case .unreachable: .askTerminal
+        // Nobody behind our socket: tell why, then ask here.
+        case .stale: .askTerminal
         // The panel was open and nobody answered. Asking again here would surprise.
         case .timedOut: .exit(.timedOut)
         // Something answered that is not a working agent; the terminal still works.
@@ -68,12 +70,30 @@ public enum RemoteFlow {
                 if case .broken(let error) = result {
                     message("no usable answer from the Mac (\(error)), asking here")
                 }
+                if result == .stale {
+                    // Nobody listens, so the file is dead; removing it lets the next login's
+                    // forward take its place. Only our own socket gets here (checked above).
+                    let removed = unlink(path) == 0
+                    for line in staleSocketLines(path: path, removed: removed) { message(line) }
+                }
             }
         }
 
         guard var password = TTYPasswordReader.read(prompt: prompt ?? "Password: ") else { return .noSession }
         defer { WireFormat.wipe(&password) }
         return handOver(&password)
+    }
+
+    /// What the helper says when it finds a dead socket, before asking in the terminal.
+    public static func staleSocketLines(path: String, removed: Bool) -> [String] {
+        [
+            "could not reach your Mac: \(path) was left behind by an earlier ssh session.",
+            removed
+                ? "Removed it. Log out and in again, and sudo asks on your Mac."
+                : "Remove it (rm \(path)), then log out and in again.",
+            "For good: passgate add <host> on your Mac sets up sshd to replace such files.",
+            "Asking here instead.",
+        ]
     }
 
     /// The password and a line break on stdout, nothing else.

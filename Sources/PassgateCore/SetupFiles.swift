@@ -101,10 +101,10 @@ public enum SetupFiles {
         fi
         """
 
-    /// The one root step on a server, printed for the user to run.
+    /// The one root step on a server, for when `passgate add` did not do it.
     public static let sshdConfigHint = """
-        # On the server, once, as root: let a new login replace a socket left over from a
-        # dropped connection. Without it sudo still works, it just asks in the terminal then.
+        # On the server, once, as root (`passgate add` offers to do it): let a new login replace
+        # a socket left over from a dropped connection. Without it, sudo asks in the terminal.
         echo 'StreamLocalBindUnlink yes' | sudo tee /etc/ssh/sshd_config.d/passgate.conf
         sudo systemctl reload ssh || sudo systemctl reload sshd
         """

@@ -187,7 +187,7 @@ struct SetupCommand: ParsableCommand {
         guard let url = HelperLocation.runningExecutable() else {
             throw ValidationError("Cannot tell where this binary lives, pass --program.")
         }
-        let path = url.path(percentEncoded: false)
+        let path = HelperLocation.stableProgramPath(url.path(percentEncoded: false))
         if path.contains("/.build/") {
             say("  note: this binary is inside .build; copy it to ~/.local/bin and pass --program")
         }

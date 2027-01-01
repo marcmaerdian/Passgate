@@ -17,8 +17,11 @@ public enum AgentClient {
     public enum Result: Equatable {
         /// The Mac answered.
         case reply(WireMessage)
-        /// Nobody listens: no forward in this login, a stale socket, a socket of someone else.
+        /// Nobody there: no forward in this login, or a socket of someone else.
         case unreachable
+        /// Our own socket file, but nobody listens: left over from a dropped ssh session, and
+        /// this login's forward could not replace it.
+        case stale
         /// Connected, but no usable answer in time.
         case timedOut
         /// Connected, but the answer was broken.
@@ -46,7 +49,9 @@ public enum AgentClient {
         let descriptor = socket(AF_UNIX, Int32(socketStreamType), 0)
         guard descriptor >= 0 else { return .unreachable }
         defer { close(descriptor) }
-        guard connect(descriptor, to: path) else { return .unreachable }
+        guard connect(descriptor, to: path) else {
+            return errno == ECONNREFUSED ? .stale : .unreachable
+        }
 
         var timeout = timeval(tv_sec: replyTimeout, tv_usec: 0)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))

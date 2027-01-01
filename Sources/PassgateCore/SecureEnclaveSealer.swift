@@ -103,6 +103,8 @@ public final class TouchIDGate {
         let approval = TouchIDApproval(context: context)
         context.evaluateAccessControl(control, operation: .useKeyKeyExchange, localizedReason: reason) { ok, error in
             if ok {
+                // From here on the context belongs to the approval; `cancel()` must not touch it.
+                Task { @MainActor in self.context = nil }
                 reply(.approved(approval))
             } else if let error = error as? LAError, [.userCancel, .appCancel, .systemCancel, .userFallback].contains(error.code) {
                 reply(.cancelled)

@@ -197,6 +197,39 @@ struct AgentClientTests {
         #expect(result == .broken(.badMagic))
     }
 
+    /// A socket file nobody listens on, like the one a dropped ssh session leaves behind.
+    private func deadSocket() -> String {
+        let path = "/tmp/pg-dead-\(getpid()).sock"
+        unlink(path)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        _ = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        close(descriptor)  // bound, never listening, closed: the file stays
+        return path
+    }
+
+    @Test
+    func leftOverSocketIsStale() {
+        let path = deadSocket()
+        defer { unlink(path) }
+        #expect(AgentClient.isOwnSocket(path))
+        #expect(AgentClient.exchange(request, socketPath: path) == .stale)
+        #expect(RemoteFlow.step(after: .stale) == .askTerminal)
+    }
+
+    @Test
+    func staleSocketMessageSaysWhatToDo() {
+        let removed = RemoteFlow.staleSocketLines(path: "/tmp/passgate-jane.sock", removed: true)
+        #expect(removed.first == "could not reach your Mac: /tmp/passgate-jane.sock was left behind by an earlier ssh session.")
+        #expect(removed.contains("Removed it. Log out and in again, and sudo asks on your Mac."))
+        #expect(RemoteFlow.staleSocketLines(path: "/tmp/passgate-jane.sock", removed: false)
+            .contains("Remove it (rm /tmp/passgate-jane.sock), then log out and in again."))
+    }
+
     @Test
     func missingSocketIsUnreachable() {
         #expect(AgentClient.exchange(request, socketPath: "/tmp/passgate-does-not-exist.sock") == .unreachable)

@@ -64,8 +64,11 @@ struct RememberPanelTests {
 
     @Test
     func touchIDApprovedSendsTheSavedPassword() {
-        let outcome = panel(saved: saved(answer: .approved)).run()
+        var dialogClosed = false
+        let outcome = panel(saved: saved(answer: .approved, cancelled: { dialogClosed = true })).run()
         #expect(outcome == .savedPasswordApproved)
+        // Closing it would invalidate the approval, and the saved password would not open.
+        #expect(!dialogClosed)
     }
 
     @Test

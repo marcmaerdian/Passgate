@@ -22,13 +22,16 @@ struct AddCommand: ParsableCommand {
 
     @OptionGroup var options: ServerCommandOptions
 
+    @Flag(help: "Do not offer to change the server's sshd configuration (needs sudo there).")
+    var skipSshd = false
+
     func run() throws {
         let mac = MacState.current()
         let host = options.host
         let resolved = SSHLogin.resolve(host)
 
         // Read-only, so a broken login fails before anything is changed.
-        let facts: (machine: String, distribution: String?)
+        let facts: ServerFacts
         do {
             facts = try options.connect()
         } catch {
@@ -36,7 +39,7 @@ struct AddCommand: ParsableCommand {
             print("Nothing was changed. Fix the ssh login, then run passgate add \(host) again.")
             throw ExitCode.failure
         }
-        guard let architecture = HelperArchitecture(unameMachine: facts.machine) else {
+        guard let architecture = facts.architecture else {
             print("✗ \(host) runs on \(facts.machine); Passgate has helpers for x86_64 and aarch64 only.")
             throw ExitCode.failure
         }
@@ -51,9 +54,11 @@ struct AddCommand: ParsableCommand {
                 ? "agent already running"
                 : "install and start \(SetupFiles.agentLabel)"),
         ]))
+        let sshd = SSHDStep.forAdd(facts, skip: skipSshd)
         print(ChangePlan.section("On \(host)", [
             .init("~/.local/bin", "copy passgate-remote (linux \(architecture.rawValue), checksum verified)"),
             .init("~/.bashrc", "add SUDO_ASKPASS and alias sudo='sudo -A' (backup first)"),
+            .init("sshd", sshd.planText),
         ]))
         print("")
         guard try options.confirm() else { return }
@@ -81,6 +86,7 @@ struct AddCommand: ParsableCommand {
         }
         options.done("helper copied and verified")
         options.done("shell set up")
+        try runSSHDStep(sshd)
         if options.dryRun {
             print("\nDry run finished, nothing was changed.")
             return
@@ -91,6 +97,66 @@ struct AddCommand: ParsableCommand {
               ssh \(host)
               sudo -k whoami
             """)
+    }
+}
+
+extension AddCommand {
+    /// The one step that needs root on the server: asks once more, because it asks for the
+    /// user's sudo password in this terminal. Never fails `add`: sudo works without it.
+    private func runSSHDStep(_ step: SSHDStep) throws {
+        guard case .install = step else {
+            if case .alreadySet = step { options.done("sshd already replaces stale sockets") }
+            return
+        }
+        if options.dryRun {
+            print("  $ ssh -t \(options.host) \(SSHDDropIn.sudoCommand("…"))")
+            options.done("sshd set to replace stale sockets")
+            return
+        }
+        print("""
+
+            One more step needs root on \(options.host): \(SSHDDropIn.path), so a new login can
+            replace the socket a dropped ssh session leaves behind. sudo asks for your password
+            on \(options.host) in this terminal.
+            """)
+        if !options.yes {
+            print("Set it up now? [Y/n] ", terminator: "")
+            fflush(stdout)
+            let answer = readLine()?.trimmingCharacters(in: .whitespaces).lowercased() ?? "n"
+            guard answer.isEmpty || ChangePlan.isYes(answer) else {
+                print("- sshd not changed. Later: passgate add \(options.host) again, or see the README.")
+                return
+            }
+        }
+        if options.rootOnServer(SSHDDropIn.installScript) {
+            options.done("sshd set to replace stale sockets")
+        } else {
+            print("! sshd not changed (see above). sudo still works; after a dropped ssh session it asks in the terminal.")
+        }
+    }
+}
+
+/// What `add` does about `StreamLocalBindUnlink` on the server.
+enum SSHDStep: Equatable {
+    case alreadySet
+    case install
+    /// sshd does not read `sshd_config.d`; the user has to edit the main file.
+    case noDropIns
+    case skipped
+
+    static func forAdd(_ facts: ServerFacts, skip: Bool) -> SSHDStep {
+        if facts.replacesStaleSockets { return .alreadySet }
+        if skip { return .skipped }
+        return facts.readsDropIns ? .install : .noDropIns
+    }
+
+    var planText: String {
+        switch self {
+        case .alreadySet: "already replaces stale sockets"
+        case .install: "let a new login replace a stale socket (asks, then needs your sudo password)"
+        case .noDropIns: "not changed: sshd reads no sshd_config.d; add StreamLocalBindUnlink yes to sshd_config yourself"
+        case .skipped: "not changed (--skip-sshd)"
+        }
     }
 }
 
@@ -112,9 +178,10 @@ struct RemoveCommand: ParsableCommand {
         let remaining = ForwardedHosts.removing(host, from: mac.hosts)
         let last = remaining.isEmpty
 
+        var facts: ServerFacts?
         if !macOnly {
             do {
-                _ = try options.connect()
+                facts = try options.connect()
             } catch {
                 print("✗ could not connect to \(host): \(error)")
                 print("Nothing was changed. Fix the ssh login and run passgate remove \(host) again,")
@@ -125,10 +192,14 @@ struct RemoveCommand: ParsableCommand {
 
         print("Passgate will remove sudo support for \(host).\n")
         if !macOnly {
-            print(ChangePlan.section("On \(host)", [
+            var rows: [ChangePlan.Row] = [
                 .init("~/.local/bin", "remove passgate-remote"),
                 .init("~/.bashrc", "remove the passgate block (backup first)"),
-            ]))
+            ]
+            if facts?.hasPassgateDropIn == true {
+                rows.append(.init("sshd", "\(SSHDDropIn.path) stays unless you say so below"))
+            }
+            print(ChangePlan.section("On \(host)", rows))
         }
         print(ChangePlan.section("On this Mac", [
             .init("~/.ssh/config", mac.hosts.contains(host)
@@ -149,6 +220,7 @@ struct RemoveCommand: ParsableCommand {
                 throw ExitCode.failure
             }
             options.done("\(host) cleaned up")
+            if facts?.hasPassgateDropIn == true { removeDropIn() }
         }
 
         if last {
@@ -164,6 +236,23 @@ struct RemoveCommand: ParsableCommand {
             options.done("\(host) removed from the ssh config")
         }
         print(options.dryRun ? "\nDry run finished, nothing was changed." : "\nDone.")
+    }
+
+    /// Harmless to keep, and other logins on the server may like it: only on request, default no.
+    private func removeDropIn() {
+        if options.yes { return }
+        if options.dryRun {
+            print("  would ask whether to remove \(SSHDDropIn.path) (needs sudo on \(options.host))")
+            return
+        }
+        print("Also remove \(SSHDDropIn.path) on \(options.host)? It is harmless to keep. Needs your sudo password there. [y/N] ", terminator: "")
+        fflush(stdout)
+        guard ChangePlan.isYes(readLine()) else { return }
+        if options.rootOnServer(SSHDDropIn.removeScript) {
+            options.done("sshd setting removed")
+        } else {
+            print("! sshd setting not removed (see above)")
+        }
     }
 }
 
@@ -197,8 +286,8 @@ struct ServerCommandOptions: ParsableArguments {
     /// Options handed to the lower-level commands: quiet, and the dry run.
     var passThrough: [String] { ["--quiet"] + (dryRun ? ["--dry-run"] : []) }
 
-    /// One ssh call that changes nothing: architecture and distribution.
-    func connect() throws -> (machine: String, distribution: String?) {
+    /// One ssh call that changes nothing: architecture, distribution and sshd settings.
+    func connect() throws -> ServerFacts {
         let output: String
         do {
             output = try CommandRunner(dryRun: false).run(
@@ -209,11 +298,20 @@ struct ServerCommandOptions: ParsableArguments {
             throw CommandRunner.Failure(description: failure.exitCode == 255 ? "ssh failed, see above" : failure.description)
         }
         guard let facts = ServerFacts.parse(output) else {
-            let lines = MarkedBlock.lines(of: output).filter { !$0.isEmpty }
-            let shown = (lines.count >= 2 ? lines[lines.count - 2] : lines.last) ?? "no output"
-            return (shown, nil)
+            throw CommandRunner.Failure(description: "the server gave no usable answer to `uname -m`")
         }
         return facts
+    }
+
+    /// Runs `script` as root on the server, in a terminal so sudo can ask for the password.
+    /// Output goes straight to the user. Returns whether it worked.
+    func rootOnServer(_ script: String) -> Bool {
+        let process = Process()
+        process.executableURL = URL(filePath: CommandRunner.ssh)
+        process.arguments = ["-t", "-o", "ClearAllForwardings=yes", "-o", "BatchMode=no", host, SSHDDropIn.sudoCommand(script)]
+        guard (try? process.run()) != nil else { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 
     /// Asks once; a dry run and --yes do not ask. No terminal and no --yes means no.

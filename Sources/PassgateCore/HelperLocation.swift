@@ -37,6 +37,20 @@ public enum HelperLocation {
             .appending(path: "../share/passgate").standardizedFileURL
     }
 
+    /// The path the LaunchAgent should start: for a Homebrew install
+    /// `<prefix>/opt/<formula>/bin/<name>` instead of `<prefix>/Cellar/<formula>/<version>/bin/<name>`.
+    /// The `opt` link moves with every upgrade; the Cellar path is gone once brew cleans up.
+    /// Any other path stays as it is.
+    public static func stableProgramPath(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let cellar = parts.lastIndex(of: "Cellar"),
+              parts.count == cellar + 5, parts[cellar + 3] == "bin",
+              !parts[cellar + 1].isEmpty, !parts[cellar + 2].isEmpty
+        else { return path }
+        let prefix = parts[..<cellar].joined(separator: "/")
+        return "\(prefix)/opt/\(parts[cellar + 1])/bin/\(parts[cellar + 4])"
+    }
+
     /// The absolute path of the running binary with links resolved.
     ///
     /// Not `CommandLine.arguments[0]`: started through `PATH` that is just `passgate`, and a

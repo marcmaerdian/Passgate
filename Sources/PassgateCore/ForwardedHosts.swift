@@ -59,19 +59,89 @@ public enum ChangePlan {
     }
 }
 
-/// What `passgate add` shows about a server, from one ssh call.
-public enum ServerFacts {
-    /// The command: architecture, then the distribution's name from `/etc/os-release`.
-    public static let command = "uname -m; if [ -r /etc/os-release ]; then . /etc/os-release; echo \"$PRETTY_NAME\"; fi"
+/// What `passgate add` and `remove` learn about a server, from one ssh call that changes
+/// nothing. Each fact is a `pg-<name>=<value>` line, so login noise around it does no harm.
+public struct ServerFacts: Equatable, Sendable {
+    /// `uname -m`.
+    public let machine: String
+    public let distribution: String?
+    /// `StreamLocalBindUnlink yes` is set (in the main file or any drop-in).
+    public let replacesStaleSockets: Bool
+    /// sshd reads `/etc/ssh/sshd_config.d`, so Passgate's drop-in would count.
+    public let readsDropIns: Bool
+    /// Passgate's own drop-in is there.
+    public let hasPassgateDropIn: Bool
 
-    /// `uname -m` and the distribution from the command's output (after any login noise, the
-    /// last two lines). The distribution may be missing.
-    public static func parse(_ output: String) -> (machine: String, distribution: String?)? {
-        let lines = MarkedBlock.lines(of: output).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        for (index, line) in lines.enumerated().reversed() where HelperArchitecture(unameMachine: line) != nil {
-            let next = index + 1 < lines.count ? lines[index + 1] : nil
-            return (line, next)
+    public init(machine: String, distribution: String?, replacesStaleSockets: Bool, readsDropIns: Bool, hasPassgateDropIn: Bool) {
+        self.machine = machine
+        self.distribution = distribution
+        self.replacesStaleSockets = replacesStaleSockets
+        self.readsDropIns = readsDropIns
+        self.hasPassgateDropIn = hasPassgateDropIn
+    }
+
+    public var architecture: HelperArchitecture? { HelperArchitecture(unameMachine: machine) }
+
+    /// Reads only world-readable files; no root needed.
+    public static let command = [
+        #"echo "pg-arch=$(uname -m)""#,
+        #"if [ -r /etc/os-release ]; then . /etc/os-release; echo "pg-os=$PRETTY_NAME"; fi"#,
+        #"if cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | grep -qiE '^[[:space:]]*StreamLocalBindUnlink[[:space:]]+yes'; then echo pg-unlink=yes; fi"#,
+        #"if grep -qiE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' /etc/ssh/sshd_config 2>/dev/null; then echo pg-dropins=yes; fi"#,
+        "if [ -f \(SSHDDropIn.path) ]; then echo pg-ours=yes; fi",
+    ].joined(separator: "; ")
+
+    public static func parse(_ output: String) -> ServerFacts? {
+        var values: [String: String] = [:]
+        for line in MarkedBlock.lines(of: output) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("pg-"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let name = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 3)..<equals])
+            values[name] = String(trimmed[trimmed.index(after: equals)...])
         }
-        return nil
+        guard let machine = values["arch"], !machine.isEmpty else { return nil }
+        return ServerFacts(
+            machine: machine,
+            distribution: values["os"].flatMap { $0.isEmpty ? nil : $0 },
+            replacesStaleSockets: values["unlink"] == "yes",
+            readsDropIns: values["dropins"] == "yes",
+            hasPassgateDropIn: values["ours"] == "yes"
+        )
+    }
+}
+
+/// `/etc/ssh/sshd_config.d/passgate.conf`: lets a new login replace the socket a dropped ssh
+/// session left on the server. Without it, sudo asks in the terminal until the file is gone.
+public enum SSHDDropIn {
+    public static let path = "/etc/ssh/sshd_config.d/passgate.conf"
+
+    /// Run as root on the server: writes the file, lets sshd check the whole configuration,
+    /// then reloads it. A configuration sshd rejects is taken back.
+    public static var installScript: String {
+        """
+        set -e
+        mkdir -p /etc/ssh/sshd_config.d
+        printf '%s\\n' '# Added by Passgate: a new login may replace a socket left by a dropped ssh session.' 'StreamLocalBindUnlink yes' > \(path)
+        chmod 644 \(path)
+        if ! /usr/sbin/sshd -t; then rm -f \(path); echo 'sshd rejected the configuration, nothing changed' >&2; exit 1; fi
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd
+        """
+    }
+
+    public static var removeScript: String {
+        """
+        set -e
+        rm -f \(path)
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd
+        """
+    }
+
+    /// `sudo sh -c '<script>'` as one remote command line.
+    public static func sudoCommand(_ script: String) -> String {
+        "sudo sh -c " + shellQuoted(script)
+    }
+
+    static func shellQuoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 }

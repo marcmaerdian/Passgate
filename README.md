@@ -48,15 +48,12 @@ server, and asks once (`--dry-run` only shows it):
 passgate add my-server
 ```
 
+At the end, `add` offers one step that needs root on the server (your sudo password there,
+typed once): `StreamLocalBindUnlink yes` in `/etc/ssh/sshd_config.d/passgate.conf`. It lets a
+new login take over the socket a dropped ssh session leaves behind. Without it, sudo asks in
+the terminal after such a drop, and `passgate-remote` tells you how to clear it.
+
 Then open a new ssh session to the server and try `sudo -k whoami`.
-
-Optional, once per server as root, so a new login can replace the socket of a dropped
-connection:
-
-```bash
-echo 'StreamLocalBindUnlink yes' | sudo tee /etc/ssh/sshd_config.d/passgate.conf
-sudo systemctl reload ssh || sudo systemctl reload sshd
-```
 
 ### Remember a server's password
 

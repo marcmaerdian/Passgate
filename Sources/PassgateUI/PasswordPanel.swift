@@ -80,7 +80,7 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         self.notice = notice ?? (request.attempt > 1 ? .wrongPassword : nil)
         self.remember = remember
         self.saved = saved
-        self.panel = NSPanel(
+        self.panel = EditingPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 200),
             styleMask: [.titled, .closable],
             backing: .buffered,
@@ -134,9 +134,11 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
     private func finish(_ result: PanelOutcome) {
         guard outcome == nil else { return }
         outcome = result
+        // Close a still open system dialog, but never after Touch ID went through: cancelling
+        // then invalidates the very approval the saved password is opened with.
         if let saved {
             self.saved = nil
-            saved.cancel()
+            if result != .savedPasswordApproved { saved.cancel() }
         }
 
         timer?.invalidate()
@@ -578,5 +580,33 @@ public final class PasswordPanel: NSObject, NSWindowDelegate, NSTextFieldDelegat
         field.target = self
         field.action = #selector(submit(_:))
         field.delegate = self
+    }
+}
+
+/// The panel window, with the editing shortcuts of an Edit menu.
+///
+/// `passgate agent` runs without a menu bar, so ⌘V, ⌘C, ⌘X, ⌘A and ⌘Z would find no menu item
+/// and never reach the password field. This sends them to the field directly.
+final class EditingPanel: NSPanel {
+    static let shortcuts: [String: Selector] = [
+        "v": #selector(NSText.paste(_:)),
+        "c": #selector(NSText.copy(_:)),
+        "x": #selector(NSText.cut(_:)),
+        "a": #selector(NSResponder.selectAll(_:)),
+        "z": Selector(("undo:")),
+    ]
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           let action = Self.shortcuts[key],
+           // This window's responder chain, not the app's key window: the agent may not be
+           // the active app when the user presses the keys.
+           let responder = firstResponder,
+           responder.tryToPerform(action, with: self) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
